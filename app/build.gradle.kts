@@ -10,8 +10,8 @@ android {
         applicationId = "com.j4k.pakra"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // Permanent signing only. CI provides the keystore through GitHub
@@ -66,7 +66,9 @@ android {
                 "META-INF/NOTICE.txt",
                 "META-INF/*.SF",
                 "META-INF/*.DSA",
-                "META-INF/*.RSA"
+                "META-INF/*.RSA",
+                "META-INF/versions/**",
+                "META-INF/*.kotlin_module"
             )
         }
     }
@@ -77,11 +79,26 @@ android {
     }
 }
 
-// V0.2 archive engine: Apache Commons Compress (Apache-2.0) for
-// TAR/7Z/BZIP2/GZIP and XZ for Java (public domain / 0BSD) for XZ.
-// Pinned versions with no transitive runtime dependencies, so the
-// universal APK stays one file for all architectures. See NOTICE.md.
+// Pakra platform engines, all pinned to exact versions (no ranges,
+// no dynamic versions). Archive: Commons Compress + XZ.
+// Crypto/signing: BouncyCastle + apksig (APK V1/V2/V3 re-sign).
+// Network: Commons Net (FTP client), JSch (SFTP client), jcifs-ng
+// (SMB client, LGPL 2.1). Tools: Gson (JSON), ZXing core (QR
+// generation), Shizuku API + provider (privileged access), Rhino
+// (JavaScript script engine, MPL 2.0). Universal APK, one file for
+// all architectures. See NOTICE.md for every license.
 dependencies {
     implementation("org.apache.commons:commons-compress:1.25.0")
     implementation("org.tukaani:xz:1.9")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
+    implementation("com.android.tools.build:apksig:8.6.1")
+    implementation("commons-net:commons-net:3.11.1")
+    implementation("com.jcraft:jsch:0.1.55")
+    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
+    implementation("org.mozilla:rhino:1.7.15")
 }

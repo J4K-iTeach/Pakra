@@ -55,6 +55,8 @@ public class EditorActivity extends Activity {
     private EditText findInput;
     private EditText replaceInput;
     private boolean wrap = true;
+    private boolean showLineNumbers = true;
+    private boolean highlight = true;
     private boolean dirty;
     private boolean applyingHistory;
     private int fontSize = 13;
@@ -87,6 +89,10 @@ public class EditorActivity extends Activity {
                 .getInt("editorFont", 13);
         wrap = getSharedPreferences("pakra", MODE_PRIVATE)
                 .getBoolean("editorWrap", true);
+        showLineNumbers = getSharedPreferences("pakra", MODE_PRIVATE)
+                .getBoolean("editorLineNumbers", true);
+        highlight = getSharedPreferences("pakra", MODE_PRIVATE)
+                .getBoolean("editorHighlight", true);
         String path = getIntent().getStringExtra(EXTRA_PATH);
         file = path == null ? null : new File(path);
         buildUi();
@@ -125,8 +131,12 @@ public class EditorActivity extends Activity {
         titleText = ui.text(file == null ? "Editor" : file.getName(),
                 16, ui.text, true);
         titleText.setSingleLine(true);
+        titleText.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
         statusText = ui.text("", 11, ui.muted, false);
         statusText.setSingleLine(true);
+        statusText.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
         titles.addView(titleText);
         titles.addView(statusText);
         top.addView(titles);
@@ -135,7 +145,7 @@ public class EditorActivity extends Activity {
         top.addView(toolButton(R.drawable.ic_find, "Find and replace",
                 this::toggleFindBar));
         top.addView(toolButton(R.drawable.ic_save, "Save", this::save));
-        top.addView(toolButton(R.drawable.ic_dots, "Editor menu",
+        top.addView(toolButton(R.drawable.ic_tools, "Editor tools",
                 this::showEditorMenu));
         root.addView(top);
         root.addView(ui.divider());
@@ -171,6 +181,8 @@ public class EditorActivity extends Activity {
         lineNumbers.setGravity(Gravity.END | Gravity.TOP);
         lineNumbers.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
         lineNumbers.setBackgroundColor(ui.surface);
+        lineNumbers.setVisibility(showLineNumbers
+                ? View.VISIBLE : View.GONE);
         editorRow.addView(lineNumbers, new LinearLayout.LayoutParams(
                 ui.dp(52), ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -306,6 +318,7 @@ public class EditorActivity extends Activity {
     }
 
     private void applyHighlight() {
+        if (!highlight) return;
         Editable text = editor.getText();
         if (text.length() > 400_000) return; // keep huge files smooth
         ForegroundColorSpan[] spans =
@@ -486,7 +499,7 @@ public class EditorActivity extends Activity {
     }
 
     private void showEditorMenu() {
-        Ui.Sheet sheet = ui.bottomSheet(this,
+        Ui.Sheet sheet = ui.floatingTools(this,
                 file == null ? "Editor" : file.getName(),
                 file == null ? "" : file.getAbsolutePath());
         ui.sheetRow(sheet, R.drawable.ic_save, "Save", "Exact filename kept",
@@ -506,6 +519,33 @@ public class EditorActivity extends Activity {
                             .putInt("editorFont", fontSize).apply();
                     editor.setTextSize(fontSize);
                     lineNumbers.setTextSize(fontSize);
+                });
+        ui.sheetRow(sheet, R.drawable.ic_list,
+                showLineNumbers ? "Line numbers: on"
+                        : "Line numbers: off", null, () -> {
+                    showLineNumbers = !showLineNumbers;
+                    getSharedPreferences("pakra", MODE_PRIVATE).edit()
+                            .putBoolean("editorLineNumbers",
+                                    showLineNumbers).apply();
+                    lineNumbers.setVisibility(showLineNumbers
+                            ? View.VISIBLE : View.GONE);
+                });
+        ui.sheetRow(sheet, R.drawable.ic_code,
+                highlight ? "Syntax highlighting: on"
+                        : "Syntax highlighting: off", null, () -> {
+                    highlight = !highlight;
+                    getSharedPreferences("pakra", MODE_PRIVATE).edit()
+                            .putBoolean("editorHighlight", highlight)
+                            .apply();
+                    if (highlight) scheduleHighlight();
+                    else {
+                        Editable text = editor.getText();
+                        for (ForegroundColorSpan span : text.getSpans(0,
+                                text.length(),
+                                ForegroundColorSpan.class)) {
+                            text.removeSpan(span);
+                        }
+                    }
                 });
         ui.sheetRow(sheet, R.drawable.ic_find, "Find and replace", null,
                 this::toggleFindBar);

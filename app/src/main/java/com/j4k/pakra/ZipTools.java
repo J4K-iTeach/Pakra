@@ -60,9 +60,16 @@ public final class ZipTools {
 
     // ---- create ---------------------------------------------------------
 
-    public static File createZip(List<File> sources, File dest) throws IOException {
+    public static File createZip(List<File> sources, File dest)
+            throws IOException {
+        return createZip(sources, dest, 6);
+    }
+
+    public static File createZip(List<File> sources, File dest, int level)
+            throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(
                 new BufferedOutputStream(new FileOutputStream(dest)))) {
+            zip.setLevel(Math.max(0, Math.min(9, level)));
             Set<String> used = new HashSet<>();
             for (File source : sources) {
                 addToZip(zip, source, source.getName(), used);
@@ -197,7 +204,7 @@ public final class ZipTools {
      * or replaces the entry {@code injectEntryName}. Returns the new file.
      * Stored (uncompressed) entries such as resources.arsc and .so files
      * keep STORED method with correct CRC/size so the APK stays valid
-     * at zip level; re-signing is a later phase.
+     * at zip level; re-sign from APK tools (PowerTools.signApk).
      */
     public static File rewrite(File archive, Set<String> remove,
                                String injectEntryName, File injectFile)

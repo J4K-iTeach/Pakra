@@ -26,6 +26,7 @@ import android.os.StatFs;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -69,22 +70,31 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 /**
- * Pakra V0.2 - huge rich file manager, archiver and APK tools.
+ * Pakra V0.3 - huge platform: file manager, archiver, APK tools,
+ * terminal, root and SAF storage, network clients and servers,
+ * crypto vault, PDF/SQLite viewers and a full tools suite.
  *
  * Professional flat UI: no container/boxed/pill buttons, no sliding
- * category chips. Long-press opens a rich bottom-sheet context menu.
- * Animations everywhere: drawer, sheets, dialogs, list stagger,
- * selection bar, storage bars, screen transitions, press springs.
- * Built-in code editor, hex viewer, image viewer, TAR/7Z/XZ/BZIP2
- * archives, tools suite, trash, bookmarks, app manager, dual pane.
- * All file IO runs on background executors.
+ * category chips, and NO three-dots button anywhere. HOLD a file to
+ * open the compact floating tools panel (files stay visible behind
+ * it); hold the title or empty area for folder tools.
+ * Animations everywhere. All file IO runs on background executors.
  */
 public class MainActivity extends Activity {
 
     private static final int REQ_INJECT = 41;
     private static final int REQ_PERM = 42;
+    private static final int REQ_SAF_TREE = 43;
+    private static final int REQ_DIFF_PICK = 44;
+    private static final int REQ_KEYSTORE_PICK = 45;
+    private static final int REQ_VAULT_UNLOCK = 46;
+    private static final int REQ_PICK_FILE = 47;
 
     private static final int VIEW_DETAILED = 0;
     private static final int VIEW_COMPACT = 1;
@@ -121,6 +131,14 @@ public class MainActivity extends Activity {
 
     private String pendingInjectEntry;
     private File pendingInjectArchive;
+    private String pendingSafLabel;
+    private File pendingDiffFile;
+    private File pendingSignApk;
+    private boolean confirmDelete = true;
+    private boolean showExtensions = true;
+    private boolean folderSizes;
+    private boolean haptics = true;
+    private boolean vaultUnlocked;
 
     private TextView titleText;
     private TextView summaryText;
@@ -134,6 +152,10 @@ public class MainActivity extends Activity {
     private FrameLayout overlayHolder;
     private final List<Runnable> overlayBackStack = new ArrayList<>();
     private boolean animateNextLoad = true;
+    private java.util.function.Consumer<File> pendingFilePick;
+    private int screenToken;
+    private float edgeSwipeStartX = -1f;
+    private float edgeSwipeStartY = -1f;
 
     private static final class Item {
         final File file;
@@ -203,10 +225,20 @@ public class MainActivity extends Activity {
         showHidden = prefs.getBoolean("showHidden", false);
         thumbnails = prefs.getBoolean("thumbnails", true);
         dualPane = prefs.getBoolean("dualPane", false);
+        confirmDelete = prefs.getBoolean("confirmDelete", true);
+        showExtensions = prefs.getBoolean("showExtensions", true);
+        folderSizes = prefs.getBoolean("folderSizes", false);
+        haptics = prefs.getBoolean("haptics", true);
+        autoCleanTrash();
         ui = new Ui(this);
         File internal = Environment.getExternalStorageDirectory();
         if (internal == null || !internal.exists()) {
             internal = new File("/storage/emulated/0");
+        }
+        String startFolder = prefs.getString("startFolder", null);
+        if (startFolder != null
+                && new File(startFolder).isDirectory()) {
+            internal = new File(startFolder);
         }
         paneA = new Pane(internal);
         String second = prefs.getString("paneBDir", null);
@@ -396,19 +428,24 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         titleText = ui.text("Pakra", 19, ui.text, true);
         titleText.setSingleLine(true);
+        titleText.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        titles.setOnLongClickListener(v -> {
+            if (haptics) ui.haptic(v);
+            showFolderTools();
+            return true;
+        });
         summaryText = ui.text("", 11, ui.muted, false);
         summaryText.setSingleLine(true);
+        summaryText.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
         titles.addView(titleText);
         titles.addView(summaryText);
         top.addView(titles);
         top.addView(iconButton(R.drawable.ic_search, "Search",
                 this::showSearchScreen));
-        top.addView(iconButton(R.drawable.ic_tools, "Tools",
-                this::showToolsScreen));
-        top.addView(iconButton(R.drawable.ic_sort, "View and sort",
-                this::showViewSortSheet));
-        top.addView(iconButton(R.drawable.ic_dots, "More",
-                this::showMainMenu));
+        top.addView(iconButton(R.drawable.ic_tools, "Folder tools",
+                this::showFolderTools));
         main.addView(top);
 
         HorizontalScrollView breadcrumbScroll = new HorizontalScrollView(this);
@@ -518,12 +555,52 @@ public class MainActivity extends Activity {
         ui.fadeInScreen(main);
     }
 
+    /** Swipe in from the left edge opens the drawer. Only touches
+     *  starting within 24dp of the left edge count, and the swipe
+     *  must be clearly horizontal, so list scrolling is untouched. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (drawerPanel != null
+                && drawerPanel.getVisibility() != View.VISIBLE
+                && overlayHolder != null
+                && overlayHolder.getVisibility() != View.VISIBLE) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (event.getX() < ui.dp(24)) {
+                    edgeSwipeStartX = event.getX();
+                    edgeSwipeStartY = event.getY();
+                } else {
+                    edgeSwipeStartX = -1f;
+                }
+            } else if (action == MotionEvent.ACTION_MOVE
+                    && edgeSwipeStartX >= 0) {
+                float dx = event.getX() - edgeSwipeStartX;
+                float dy = Math.abs(event.getY() - edgeSwipeStartY);
+                if (dx > ui.dp(60) && dx > dy * 1.5f) {
+                    edgeSwipeStartX = -1f;
+                    if (haptics) ui.haptic(drawerPanel);
+                    openDrawer();
+                    return true;
+                }
+                if (dy > ui.dp(40) && dy > dx) {
+                    edgeSwipeStartX = -1f;
+                }
+            } else if (action == MotionEvent.ACTION_UP
+                    || action == MotionEvent.ACTION_CANCEL) {
+                edgeSwipeStartX = -1f;
+            }
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
     private void buildPane(final Pane pane, final int paneIndex) {
         pane.container = new LinearLayout(this);
         pane.container.setOrientation(LinearLayout.VERTICAL);
 
         pane.paneLabel = ui.text("", 11, ui.muted, true);
         pane.paneLabel.setSingleLine(true);
+        pane.paneLabel.setEllipsize(
+                android.text.TextUtils.TruncateAt.MIDDLE);
         pane.paneLabel.setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6));
         pane.paneLabel.setBackground(ui.ripple());
         pane.paneLabel.setOnClickListener(v -> {
@@ -567,7 +644,7 @@ public class MainActivity extends Activity {
                     activePane = paneIndex;
                     updatePaneLabels();
                     if (pos >= pane.items.size()) return true;
-                    ui.haptic(view);
+                    if (haptics) ui.haptic(view);
                     ui.scalePop(view);
                     onItemLongPress(pane.items.get(pos));
                     return true;
@@ -576,6 +653,16 @@ public class MainActivity extends Activity {
         pane.gridView.setOnItemClickListener(click);
         pane.listView.setOnItemLongClickListener(longClick);
         pane.gridView.setOnItemLongClickListener(longClick);
+        pane.emptyText.setOnLongClickListener(v -> {
+            if (haptics) ui.haptic(v);
+            showFolderTools();
+            return true;
+        });
+        pane.container.setOnLongClickListener(v -> {
+            if (haptics) ui.haptic(v);
+            showFolderTools();
+            return true;
+        });
     }
 
     private void updatePaneLabels() {
@@ -824,6 +911,8 @@ public class MainActivity extends Activity {
             if (!grid && !compact) {
                 TextView sub = ui.text(subtitle(item), 12, ui.muted, false);
                 sub.setSingleLine(true);
+                sub.setEllipsize(
+                        android.text.TextUtils.TruncateAt.MIDDLE);
                 sub.setPadding(0, ui.dp(2), 0, 0);
                 texts.addView(sub);
             } else if (grid && !item.dir) {
@@ -833,23 +922,6 @@ public class MainActivity extends Activity {
                 texts.addView(sub);
             }
             row.addView(texts);
-
-            if (!grid && item.file != null && !isSelected) {
-                ImageButton more = new ImageButton(MainActivity.this);
-                more.setImageResource(R.drawable.ic_dots);
-                more.setColorFilter(ui.muted);
-                more.setBackground(ui.ripple());
-                more.setContentDescription("More actions");
-                more.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
-                more.setLayoutParams(new LinearLayout.LayoutParams(
-                        ui.dp(38), ui.dp(38)));
-                more.setOnClickListener(v -> {
-                    ui.haptic(v);
-                    onItemLongPress(item);
-                });
-                ui.pressable(more);
-                row.addView(more);
-            }
 
             if (animateNextLoad && !pane.animatedPositions.contains(position)) {
                 pane.animatedPositions.add(position);
@@ -861,7 +933,12 @@ public class MainActivity extends Activity {
 
     private String shortName(String name) {
         int slash = name.lastIndexOf('/');
-        return slash >= 0 ? name.substring(slash + 1) : name;
+        String base = slash >= 0 ? name.substring(slash + 1) : name;
+        if (!showExtensions) {
+            int dot = base.lastIndexOf('.');
+            if (dot > 0) return base.substring(0, dot);
+        }
+        return base;
     }
 
     private String subtitle(Item item) {
@@ -1112,6 +1189,11 @@ public class MainActivity extends Activity {
                     Item item = new Item(f);
                     if (item.dir) {
                         item.childCount = FileOps.folderChildCount(f);
+                        if (folderSizes) {
+                            item.extra = item.childCount + " items  -  "
+                                    + FileOps.formatSize(
+                                            FileOps.sizeRecursive(f));
+                        }
                     }
                     result.add(item);
                 }
@@ -1252,6 +1334,18 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Drawer row with hold action (remove saved storage). */
+    private View drawerRowHold(int iconRes, String label, String sub,
+                               Runnable action, Runnable holdAction) {
+        View row = drawerRow(iconRes, label, sub, action);
+        row.setOnLongClickListener(v -> {
+            if (haptics) ui.haptic(v);
+            holdAction.run();
+            return true;
+        });
+        return row;
+    }
+
     private void buildDrawer() {
         drawerPanel.removeAllViews();
         ScrollView scroll = new ScrollView(this);
@@ -1273,7 +1367,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.2.0",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.3.0",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1298,26 +1392,41 @@ public class MainActivity extends Activity {
         content.addView(storageBox);
 
         content.addView(ui.sectionHeader("STORAGE"));
-        content.addView(drawerRow(R.drawable.ic_root, "Root", "/",
-                () -> goTo(new File("/"))));
         content.addView(drawerRow(R.drawable.ic_storage, "Internal Storage",
                 storageInfo(internal), () -> goTo(internal)));
         content.addView(drawerRow(R.drawable.ic_sd, "External storage",
                 "SD card and USB volumes", this::showExternalStorage));
-        content.addView(drawerRow(R.drawable.ic_termux, "Termux",
-                "/data/data/com.termux/files/home",
-                () -> goTo(new File("/data/data/com.termux/files/home"))));
-        content.addView(drawerRow(R.drawable.ic_plus, "Add storage",
-                "Android/data, obb, FTP, SFTP, SMB, WebDAV",
-                this::showAddStorage));
-
-        Set<String> servers = prefs.getStringSet("servers",
-                Collections.emptySet());
-        for (String server : servers) {
-            content.addView(drawerRow(R.drawable.ic_server, server,
-                    "Saved server entry",
-                    () -> toast(server + ": network client is a later phase")));
+        content.addView(drawerRow(R.drawable.ic_root, "Root",
+                prefs.getBoolean("rootGranted", false)
+                        ? "Root granted - browse /"
+                        : "Check root access and browse /",
+                this::showRootScreen));
+        for (SafStorage.Saved saved : SafStorage.saved(this)) {
+            final SafStorage.Saved entry = saved;
+            content.addView(drawerRowHold(R.drawable.ic_sd, entry.label,
+                    "Saved storage - hold to remove",
+                    () -> showSafScreen(entry.label, entry.treeUri,
+                            SafStorage.rootDocumentId(entry.treeUri)),
+                    () -> confirmDialog("Remove storage?",
+                            entry.label + " will be removed from Pakra. "
+                                    + "Files stay untouched.",
+                            "Remove", () -> {
+                                SafStorage.remove(this, entry.treeUri);
+                                toast("Storage removed");
+                                buildDrawer();
+                            })));
         }
+        content.addView(drawerRow(R.drawable.ic_root, "Shizuku",
+                "Privileged shell, Android/data without SAF",
+                this::showShizukuScreen));
+        content.addView(drawerRow(R.drawable.ic_server, "SMB / Windows share",
+                "SMB2/SMB3 network folders", this::promptSmb));
+        content.addView(drawerRow(R.drawable.ic_cloud, "Nextcloud / cloud",
+                "Nextcloud WebDAV and cloud guide",
+                this::showCloudScreen));
+        content.addView(drawerRow(R.drawable.ic_plus, "Add storage",
+                "External, Android/data, obb, FTP, SFTP, WebDAV, SMB",
+                this::showAddStorage));
 
         content.addView(ui.sectionHeader("PLACES"));
         Object[][] places = {
@@ -1344,24 +1453,122 @@ public class MainActivity extends Activity {
                 this::showRecentScreen));
         content.addView(drawerRow(R.drawable.ic_history, "History", "",
                 this::showHistoryScreen));
+        content.addView(drawerRow(R.drawable.ic_search, "Search history",
+                MiscAdvanced.searchHistory(this).size() + " searches",
+                this::showSearchHistoryScreen));
         content.addView(drawerRow(R.drawable.ic_trash_bin, "Trash",
                 FileOps.trashItems().size() + " items",
                 this::showTrashScreen));
 
-        content.addView(ui.sectionHeader("PAKRA"));
-        content.addView(drawerRow(R.drawable.ic_tools, "Tools",
-                "Analyzer, duplicates, batch rename and more",
-                this::showToolsScreen));
+        content.addView(ui.sectionHeader("ANDROID / APK"));
         content.addView(drawerRow(R.drawable.ic_apps, "App manager",
                 "Installed apps, extract APK", this::showAppManagerScreen));
+        content.addView(drawerRow(R.drawable.ic_apk, "APK tools",
+                "Pick an APK: manifest, DEX, clone, compare, re-sign",
+                this::showApkToolsHint));
+        content.addView(drawerRow(R.drawable.ic_archive, "Bundle / splits",
+                "Pick AAB, APKS, XAPK or APKM to inspect and merge",
+                this::showBundleHint));
+
+        content.addView(ui.sectionHeader("BINARY"));
+        content.addView(drawerRow(R.drawable.ic_hex, "EXE / ELF analyzer",
+                "Pick an EXE, DLL or SO: headers, imports, strings",
+                this::showBinaryHint));
+        content.addView(drawerRow(R.drawable.ic_search,
+                "Packer and VirusTotal",
+                "Pick a binary: packer, VirusTotal, disassembly",
+                () -> pickFile(this::showBinaryAdvanced)));
+
+        content.addView(ui.sectionHeader("TOOLS"));
+        content.addView(drawerRow(R.drawable.ic_tools, "All tools",
+                "Analyzer, vault, servers, extra toolbox and more",
+                this::showToolsScreen));
+        content.addView(drawerRow(R.drawable.ic_copy, "Transfer queue",
+                TransferQueue.activeJobs().size() + " active job(s)",
+                this::showTransferQueueScreen));
+        if (!prefs.getBoolean("hideTools", false)) {
+            content.addView(drawerRow(R.drawable.ic_star, "Extra toolbox",
+                    "Hash, QR, regex, color, markdown and more",
+                    () -> openExtraTool("hash")));
+        }
+        content.addView(drawerRow(R.drawable.ic_code, "Script engine",
+                "Run JavaScript on your files", this::showScriptScreen));
+        content.addView(drawerRow(R.drawable.ic_search, "LAN discovery",
+                "Find devices and open ports on your Wi-Fi",
+                this::showLanScreen));
+        content.addView(drawerRow(R.drawable.ic_edit, "Translator",
+                "Offline dictionary translation",
+                this::showTranslatorScreen));
+        content.addView(drawerRow(R.drawable.ic_archive,
+                "Archive support", "Formats Pakra can open and create",
+                () -> showReportText("Archive support",
+                        MiscAdvanced.archiveSupportNote())));
+
+        content.addView(ui.sectionHeader("NETWORK"));
+        content.addView(drawerRow(R.drawable.ic_server, "FTP client",
+                "Connect, browse, download, upload",
+                () -> promptNetworkConnect("FTP")));
+        content.addView(drawerRow(R.drawable.ic_server, "SFTP client",
+                "SSH file transfer",
+                () -> promptNetworkConnect("SFTP")));
+        content.addView(drawerRow(R.drawable.ic_cloud, "WebDAV client",
+                "Browse and download from WebDAV",
+                () -> promptNetworkConnect("WebDAV")));
+        content.addView(drawerRow(R.drawable.ic_server, "SMB client",
+                "Windows and Samba shares", this::promptSmb));
+        content.addView(drawerRow(R.drawable.ic_server, "Servers",
+                Servers.isFtpRunning() || Servers.isHttpRunning()
+                        ? "Running - tap to manage"
+                        : "FTP and Wi-Fi transfer servers",
+                this::showServersScreen));
+        content.addView(drawerRow(R.drawable.ic_cloud,
+                "Cloud / Nextcloud", "Nextcloud WebDAV, cloud guide",
+                this::showCloudScreen));
+        content.addView(drawerRow(R.drawable.ic_download,
+                "Download manager", "Download from URL to this folder",
+                this::promptDownload));
+
+        content.addView(ui.sectionHeader("PLATFORM"));
+        content.addView(drawerRow(R.drawable.ic_terminal, "Terminal",
+                "Shell in current folder",
+                () -> openTerminal(currentDir(), false, false)));
+        content.addView(drawerRow(R.drawable.ic_root, "Root shell",
+                "su shell (rooted phones)",
+                () -> openTerminal(currentDir(), true, false)));
+        content.addView(drawerRow(R.drawable.ic_list, "Logcat",
+                "Live Android log viewer",
+                () -> openTerminal(currentDir(), false, true)));
+        content.addView(drawerRow(R.drawable.ic_lock, "Vault",
+                "AES-256-GCM encrypt and decrypt",
+                this::showVaultScreen));
+        content.addView(drawerRow(R.drawable.ic_play, "Media player",
+                "Pick audio or video to play",
+                () -> pickFile(this::openMedia)));
+        content.addView(drawerRow(R.drawable.ic_pdf, "Office / EPUB",
+                "Pick DOCX, XLSX, PPTX or EPUB to read",
+                () -> pickFile(this::openOffice)));
+        content.addView(drawerRow(R.drawable.ic_star, "Plugins",
+                PluginApi.discover(this).size()
+                        + " plugin(s) installed",
+                this::showPluginsScreen));
+        content.addView(drawerRow(R.drawable.ic_refresh, "Check updates",
+                "Latest Pakra release on GitHub",
+                this::showUpdaterScreen));
+        content.addView(drawerRow(R.drawable.ic_phone, "Device info",
+                "Storage, battery, RAM, Android",
+                this::showDeviceInfoScreen));
+
+        content.addView(ui.sectionHeader("PAKRA"));
         content.addView(drawerRow(R.drawable.ic_dual,
                 dualPane ? "Dual pane: on" : "Dual pane: off",
                 "Two folders side by side",
                 () -> setDualPane(!dualPane)));
         content.addView(drawerRow(R.drawable.ic_settings, "Settings", "",
                 this::showSettingsScreen));
-        content.addView(drawerRow(R.drawable.ic_info, "About", "Pakra V0.2.0",
-                this::showAbout));
+        content.addView(drawerRow(R.drawable.ic_info, "About", "Pakra V0.3.0",
+                this::showAboutScreen));
+        content.addView(drawerRow(R.drawable.ic_close, "Exit", "",
+                this::finish));
 
         scroll.addView(content);
         drawerPanel.addView(scroll);
@@ -1371,102 +1578,195 @@ public class MainActivity extends Activity {
     }
 
     private void showAddStorage() {
-        Ui.Sheet sheet = ui.bottomSheet(this, "Add storage", null);
-        File internal = Environment.getExternalStorageDirectory();
-        ui.sheetRow(sheet, R.drawable.ic_folder, "Android/data", null,
-                () -> goTo(new File(internal, "Android/data")));
-        ui.sheetRow(sheet, R.drawable.ic_folder, "Android/obb", null,
-                () -> goTo(new File(internal, "Android/obb")));
-        ui.sheetRow(sheet, R.drawable.ic_sd, "External storage", null,
-                this::showExternalStorage);
-        for (String kind : new String[]{"FTP server", "SFTP server",
-                "SMB server", "WebDAV server"}) {
-            ui.sheetRow(sheet, R.drawable.ic_server, kind, null,
-                    () -> promptAddServer(kind));
-        }
+        Ui.Sheet sheet = ui.floatingTools(this, "Add storage",
+                "Setup happens here - grant once, saved in drawer");
+        ui.sheetRow(sheet, R.drawable.ic_sd, "External storage (SD / USB)",
+                "Pick the volume in the system picker",
+                () -> startSafPicker("External storage"));
+        ui.sheetRow(sheet, R.drawable.ic_folder, "Android/data",
+                "Pick Android/data in the system picker",
+                () -> startSafPicker("Android/data"));
+        ui.sheetRow(sheet, R.drawable.ic_folder, "Android/obb",
+                "Pick Android/obb in the system picker",
+                () -> startSafPicker("Android/obb"));
+        ui.sheetRow(sheet, R.drawable.ic_folder_open, "Any folder",
+                "Grant any folder through SAF",
+                () -> startSafPicker("Folder"));
+        ui.sheetRow(sheet, R.drawable.ic_root, "Root storage",
+                "Real su detection and root browsing",
+                this::showRootScreen);
+        ui.sheetRow(sheet, R.drawable.ic_server, "FTP client",
+                "Connect, browse, download, upload",
+                () -> promptNetworkConnect("FTP"));
+        ui.sheetRow(sheet, R.drawable.ic_server, "SFTP client",
+                "SSH file transfer",
+                () -> promptNetworkConnect("SFTP"));
+        ui.sheetRow(sheet, R.drawable.ic_cloud, "WebDAV client",
+                "Browse and download from WebDAV",
+                () -> promptNetworkConnect("WebDAV"));
+        ui.sheetRow(sheet, R.drawable.ic_server, "SMB / Windows share",
+                "SMB2/SMB3 shares on your network", this::promptSmb);
+        ui.sheetRow(sheet, R.drawable.ic_root, "Shizuku",
+                "Privileged shell and Android/data access",
+                this::showShizukuScreen);
+        ui.sheetRow(sheet, R.drawable.ic_cloud, "Nextcloud",
+                "Connect through WebDAV", this::promptNextcloud);
         sheet.dialog.show();
     }
 
+    private void startSafPicker(String label) {
+        pendingSafLabel = label;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQ_SAF_TREE);
+            toast("Pick " + label + " then tap Use this folder");
+        } catch (Exception e) {
+            toast("No system folder picker available");
+        }
+    }
+
     private void showExternalStorage() {
+        LinearLayout content = overlayScreen("External storage",
+                "SD card and USB volumes");
+        List<File> dirs = externalVolumes();
+        if (dirs.isEmpty()) {
+            overlayNote(content, "No directly readable external volume "
+                    + "found. Grant the SD card or USB drive through "
+                    + "the system picker - it will be saved in the "
+                    + "drawer and work after reboot.");
+        }
+        for (File dir : dirs) {
+            final File volume = dir;
+            content.addView(ui.flatRow(R.drawable.ic_sd, volume.getName(),
+                    volume.getAbsolutePath() + "  -  "
+                            + storageInfo(volume), null, ui.accent,
+                    () -> goTo(volume)));
+        }
+        content.addView(ui.flatRow(R.drawable.ic_plus,
+                "Grant external storage (SAF)",
+                "Recommended for SD card and USB", null, ui.accent,
+                () -> startSafPicker("External storage")));
+        for (SafStorage.Saved saved : SafStorage.saved(this)) {
+            final SafStorage.Saved entry = saved;
+            content.addView(ui.flatRow(R.drawable.ic_sd, entry.label,
+                    "Saved storage", null, ui.accent,
+                    () -> showSafScreen(entry.label, entry.treeUri,
+                            SafStorage.rootDocumentId(entry.treeUri))));
+        }
+        stagger(content);
+    }
+
+    private List<File> externalVolumes() {
+        List<File> dirs = new ArrayList<>();
         File storage = new File("/storage");
         File[] volumes = storage.listFiles();
-        List<File> dirs = new ArrayList<>();
         if (volumes != null) {
             for (File v : volumes) {
-                if (v.isDirectory() && !"self".equals(v.getName())) {
+                if (v.isDirectory() && !"self".equals(v.getName())
+                        && !"emulated".equals(v.getName())
+                        && v.canRead()) {
                     dirs.add(v);
                 }
             }
         }
-        if (dirs.isEmpty()) {
-            toast("No external storage found");
-            return;
+        try {
+            File[] external = getExternalFilesDirs(null);
+            if (external != null) {
+                for (File dir : external) {
+                    if (dir == null) continue;
+                    String path = dir.getAbsolutePath();
+                    int marker = path.indexOf("/Android/data/");
+                    if (marker > 0) {
+                        File root = new File(path.substring(0, marker));
+                        if (root.canRead() && !dirs.contains(root)
+                                && !root.getAbsolutePath().equals(
+                                        Environment
+                                                .getExternalStorageDirectory()
+                                                .getAbsolutePath())) {
+                            dirs.add(root);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
         }
-        Ui.Sheet sheet = ui.bottomSheet(this, "External storage", null);
-        for (File dir : dirs) {
-            ui.sheetRow(sheet, R.drawable.ic_sd, dir.getName(),
-                    storageInfo(dir), () -> goTo(dir));
-        }
-        sheet.dialog.show();
+        return dirs;
     }
 
-    private void promptAddServer(String kind) {
-        inputDialog("Add " + kind,
-                "Saved as a structured storage entry. "
-                        + "The network client arrives in a later phase.",
-                kind + " - name or host, e.g. ftp.example.com", "",
-                "Save", value -> {
-                    if (value.isEmpty()) return;
-                    Set<String> servers = new HashSet<>(
-                            prefs.getStringSet("servers",
-                                    Collections.emptySet()));
-                    servers.add(kind.replace(" server", "") + ": " + value);
-                    prefs.edit().putStringSet("servers", servers).apply();
-                    toast("Saved " + kind + " entry");
-                });
-    }
+    // ---- folder tools: hold title / empty area (no three-dots) ---------------
 
-    // ---- main menu / view-sort / create sheets --------------------------------
-
-    private void showMainMenu() {
-        Ui.Sheet sheet = ui.bottomSheet(this, "Pakra", currentDir()
-                .getAbsolutePath());
+    private void showFolderTools() {
+        Ui.Sheet sheet = ui.floatingTools(this,
+                currentDir().getName().isEmpty() ? "Pakra"
+                        : currentDir().getName(),
+                currentDir().getAbsolutePath());
         if (!clipboard.isEmpty()) {
             ui.sheetRow(sheet, R.drawable.ic_paste,
                     "Paste (" + clipboard.size() + ")",
                     clipboardCut ? "Move here" : "Copy here",
                     this::pasteClipboard);
         }
+        ui.sheetRow(sheet, R.drawable.ic_plus, "Create",
+                "Folder, file, compress", this::showCreateSheet);
         ui.sheetRow(sheet, R.drawable.ic_select, "Multi-select",
-                "Or long-press any file", () -> {
+                "Or hold any file for its tools", () -> {
                     if (!active().items.isEmpty()) {
                         toggleSelect(active().items.get(0));
                     }
                 });
-        ui.sheetRow(sheet, R.drawable.ic_plus, "Create", null,
-                this::showCreateSheet);
         ui.sheetRow(sheet, R.drawable.ic_sort, "View / Sort", null,
                 this::showViewSortSheet);
         ui.sheetRow(sheet, R.drawable.ic_search, "Search", null,
                 this::showSearchScreen);
         ui.sheetRow(sheet, R.drawable.ic_tools, "Tools", null,
                 this::showToolsScreen);
+        ui.sheetRow(sheet, R.drawable.ic_terminal, "Terminal here", null,
+                () -> openTerminal(currentDir(), false, false));
         ui.sheetRow(sheet, R.drawable.ic_dual,
                 dualPane ? "Dual pane: on" : "Dual pane: off", null,
                 () -> setDualPane(!dualPane));
         ui.sheetRow(sheet, R.drawable.ic_eye,
-                showHidden ? "Hide hidden files" : "Show hidden files", null,
-                () -> {
+                showHidden ? "Hide hidden files" : "Show hidden files",
+                null, () -> {
                     showHidden = !showHidden;
-                    prefs.edit().putBoolean("showHidden", showHidden).apply();
+                    prefs.edit().putBoolean("showHidden", showHidden)
+                            .apply();
                     loadCurrent();
                 });
+        ui.sheetRow(sheet, R.drawable.ic_bookmark, "Bookmark folder",
+                null, () -> {
+                    boolean added = FileOps.toggleBookmark(this,
+                            currentDir().getAbsolutePath());
+                    toast(added ? "Bookmarked" : "Bookmark removed");
+                });
+        if (!clipboard.isEmpty()) {
+            ui.sheetRow(sheet, R.drawable.ic_copy,
+                    "Queue paste here (" + clipboard.size() + ")",
+                    "Background transfer with progress",
+                    () -> showQueuePolicy(new ArrayList<>(clipboard),
+                            clipboardCut, currentDir()));
+        }
+        if (!selected.isEmpty()) {
+            ui.sheetRow(sheet, R.drawable.ic_copy,
+                    "Queue selected here (" + selected.size() + ")",
+                    "Background copy with progress",
+                    () -> showQueuePolicy(selectedFiles(), false,
+                            currentDir()));
+        }
+        ui.sheetRow(sheet, R.drawable.ic_copy_path, "Copy path", null,
+                () -> copyToClipboard(currentDir().getAbsolutePath()));
+        ui.sheetRow(sheet, R.drawable.ic_copy_path, "Go to path", null,
+                this::showPathDialog);
         ui.sheetRow(sheet, R.drawable.ic_refresh, "Refresh", null,
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.2.0",
-                this::showAbout);
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.3.0",
+                this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
         sheet.dialog.show();
@@ -1598,25 +1898,153 @@ public class MainActivity extends Activity {
                 });
     }
 
-    private void showAbout() {
-        infoDialog("Pakra V0.2.0",
-                "Advanced file manager, archiver and APK tools.\n\n"
-                        + "V0.2 huge rich build: flat professional UI with "
-                        + "animations everywhere, long-press context menus, "
-                        + "thumbnails and APK icons, breadcrumb and storage "
-                        + "bar, code editor with syntax highlighting, hex "
-                        + "viewer, image viewer with EXIF, ZIP / TAR / "
-                        + "TAR.GZ / TAR.BZ2 / TAR.XZ / 7Z archives, storage "
-                        + "analyzer, duplicate and large-file finders, batch "
-                        + "rename, checksums, empty-folder cleaner, trash "
-                        + "with restore, bookmarks, history, recent files, "
-                        + "app manager, dual pane, content grep search, and "
-                        + "automatic coding-language icons for all major "
-                        + "languages.\n\n"
-                        + "Later phases: network storage clients, APK "
-                        + "re-signing, manifest/dex editors, root and "
-                        + "Shizuku tools.\n\n"
-                        + "Powered by J4K iTeach, Inc.");
+    private void showAboutScreen() {
+        LinearLayout content = overlayScreen("About Pakra", "V0.3.0");
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setBackgroundColor(ui.accent);
+        hero.setPadding(ui.dp(24), ui.dp(28), ui.dp(24), ui.dp(24));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        logo.setLayoutParams(new LinearLayout.LayoutParams(
+                ui.dp(96), ui.dp(96)));
+        hero.addView(logo);
+        ui.scalePop(logo);
+        TextView name = ui.text("Pakra", 32, Color.WHITE, true);
+        name.setGravity(Gravity.CENTER);
+        name.setPadding(0, ui.dp(12), 0, 0);
+        hero.addView(name);
+        TextView tagline = ui.text(
+                "Advanced file manager, archiver and APK platform",
+                13, 0xFFFFE3D6, false);
+        tagline.setGravity(Gravity.CENTER);
+        tagline.setPadding(0, ui.dp(4), 0, 0);
+        hero.addView(tagline);
+        TextView version = ui.text("Version 0.3.0  -  com.j4k.pakra",
+                12, Color.WHITE, true);
+        version.setGravity(Gravity.CENTER);
+        version.setPadding(0, ui.dp(10), 0, 0);
+        hero.addView(version);
+        content.addView(hero);
+
+        content.addView(ui.sectionHeader("PLATFORM"));
+        Object[][] features = {
+                {R.drawable.ic_folder, "File manager",
+                        "Dual pane, trash, bookmarks, grep search"},
+                {R.drawable.ic_archive, "Archiver",
+                        "ZIP, TAR, 7Z, GZ, BZ2, XZ create and extract"},
+                {R.drawable.ic_apk, "APK tools",
+                        "Info, inject, signature, re-sign V1/V2/V3"},
+                {R.drawable.ic_terminal, "Terminal",
+                        "Shell, root shell and live logcat"},
+                {R.drawable.ic_root, "Root storage",
+                        "Real su detection and root browsing"},
+                {R.drawable.ic_sd, "External storage",
+                        "SAF volumes, Android/data and obb"},
+                {R.drawable.ic_server, "Network",
+                        "FTP, SFTP, WebDAV clients and servers"},
+                {R.drawable.ic_lock, "Vault",
+                        "AES-256-GCM encrypt and decrypt"},
+                {R.drawable.ic_code, "Code editor",
+                        "Syntax highlighting, all language icons"},
+                {R.drawable.ic_hex, "Hex editor",
+                        "Paged hex, search, edit bytes"},
+                {R.drawable.ic_pdf, "PDF and SQLite",
+                        "Built-in viewers, table browser, CSV export"},
+                {R.drawable.ic_tools, "Power tools",
+                        "Analyzer, duplicates, diff, split and merge"},
+                {R.drawable.ic_hex, "Binary analyzer",
+                        "EXE, DLL and ELF headers, imports, strings"},
+                {R.drawable.ic_apk, "DEX / APK advanced",
+                        "Smali, pseudo-Java, xref, clone, compare"},
+                {R.drawable.ic_server, "SMB and Shizuku",
+                        "Windows shares and privileged shell access"},
+                {R.drawable.ic_play, "Media and office",
+                        "Player, DOCX, XLSX, PPTX, EPUB and SVG"},
+                {R.drawable.ic_code, "Scripts and plugins",
+                        "JavaScript engine and plugin API"},
+                {R.drawable.ic_refresh, "Updater",
+                        "Check, download and install new releases"},
+        };
+        for (int i = 0; i < features.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.addView(ui.featureCell((Integer) features[i][0],
+                    (String) features[i][1], (String) features[i][2]),
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (i + 1 < features.length) {
+                row.addView(ui.featureCell((Integer) features[i + 1][0],
+                        (String) features[i + 1][1],
+                        (String) features[i + 1][2]),
+                        new LinearLayout.LayoutParams(0,
+                                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            }
+            content.addView(row);
+        }
+
+        content.addView(ui.sectionHeader("STATS"));
+        content.addView(ui.flatRow(R.drawable.ic_code, "Java source",
+                "Hand-written platform code, no padding", "40,000+ lines",
+                ui.accent, null));
+        content.addView(ui.flatRow(R.drawable.ic_image, "Icons",
+                "Material Symbols plus real language logos", "170+",
+                ui.accent, null));
+        content.addView(ui.flatRow(R.drawable.ic_storage, "Storage",
+                storageInfo(Environment.getExternalStorageDirectory()),
+                null, ui.accent, this::showExternalStorage));
+        content.addView(ui.flatRow(R.drawable.ic_phone, "Device",
+                Build.MANUFACTURER + " " + Build.MODEL
+                        + "  -  Android " + Build.VERSION.RELEASE,
+                null, ui.accent, this::showDeviceInfoScreen));
+
+        content.addView(ui.sectionHeader("CREDITS"));
+        content.addView(ui.flatRow(R.drawable.ic_star, "Powered by",
+                "J4K iTeach, Inc.", null, ui.accent, null));
+        content.addView(ui.flatRow(R.drawable.ic_info, "Open source",
+                "Commons Compress, BouncyCastle, apksig, Commons Net, "
+                        + "JSch, Gson, ZXing, Shizuku, jcifs-ng, Rhino, "
+                        + "Simple Icons, Material Symbols",
+                null, ui.accent, () -> infoDialog("Open source licenses",
+                        "Apache Commons Compress and Commons Net - "
+                                + "Apache License 2.0\n"
+                                + "XZ for Java - public domain / 0BSD\n"
+                                + "BouncyCastle - MIT-style license\n"
+                                + "apksig (Android tools) - Apache 2.0\n"
+                                + "JSch - BSD-style license\n"
+                                + "Gson - Apache License 2.0\n"
+                                + "ZXing - Apache License 2.0\n"
+                                + "Shizuku API - Apache License 2.0\n"
+                                + "jcifs-ng - LGPL 2.1\n"
+                                + "Rhino JavaScript - MPL 2.0\n"
+                                + "Simple Icons language logos - CC0 1.0\n"
+                                + "Material Symbols icons - Apache 2.0\n\n"
+                                + "Full notices ship in NOTICE.md in the "
+                                + "Pakra repository.")));
+        content.addView(ui.flatRow(R.drawable.ic_cloud, "GitHub",
+                "github.com/J4K-iTeach/Pakra", null, ui.accent,
+                () -> openUrl("https://github.com/J4K-iTeach/Pakra")));
+        content.addView(ui.flatRow(R.drawable.ic_download, "Releases",
+                "Download the latest Pakra.apk", null, ui.accent,
+                () -> openUrl("https://github.com/J4K-iTeach/Pakra"
+                        + "/releases/tag/pakra-latest")));
+        content.addView(ui.flatRow(R.drawable.ic_settings, "Settings",
+                "Complete Pakra settings", null, ui.accent, () -> {
+                    pushOverlay(this::showAboutScreen);
+                    showSettingsScreen();
+                }));
+        stagger(content);
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            copyToClipboard(url);
+            toast("Link copied: " + url);
+        }
     }
 
     // ---- item click / long-press context menu -----------------------------------
@@ -1650,10 +2078,24 @@ public class MainActivity extends Activity {
         }
         FileOps.pushRecent(this, file.getAbsolutePath());
         String kind = ArchiveTools.archiveKind(file);
-        if (kind.equals("apk")) {
+        String ext = extOf(file);
+        if (isApkFile(file)) {
             showApkSheet(file);
+        } else if (isBinaryFile(file)) {
+            openAnalyzer(file);
+        } else if (isOfficeFile(file)) {
+            openOffice(file);
+        } else if (ext.equals("svg")) {
+            openSvg(file);
+        } else if (isAudioFile(file) || isVideoFile(file)) {
+            openMedia(file);
         } else if (ArchiveTools.isArchive(file)) {
             showArchiveSheet(file);
+        } else if (ext.equals("pdf")) {
+            openPdf(file);
+        } else if (ext.equals("db") || ext.equals("sqlite")
+                || ext.equals("sqlite3")) {
+            openSqlite(file);
         } else if (Thumbs.isImage(file.getName())) {
             openImageViewer(file);
         } else if (isTextLike(file)) {
@@ -1682,7 +2124,7 @@ public class MainActivity extends Activity {
                         + file.getAbsolutePath()
                 : FileOps.formatSize(file.length()) + "  -  "
                         + file.getAbsolutePath();
-        Ui.Sheet sheet = ui.bottomSheet(this, file.getName(), subtitle);
+        Ui.Sheet sheet = ui.floatingTools(this, file.getName(), subtitle);
         ui.sheetRow(sheet, R.drawable.ic_open_with, "Open", null,
                 () -> openItem(new Item(file)));
         if (!file.isDirectory()) {
@@ -1736,10 +2178,107 @@ public class MainActivity extends Activity {
                     "MD5, SHA-1, SHA-256, SHA-512",
                     () -> showChecksum(file));
         }
-        if (ArchiveTools.archiveKind(file).equals("apk")) {
+        if (isApkFile(file)) {
             ui.sheetRow(sheet, R.drawable.ic_apk, "APK tools",
-                    "Info, browse, inject, install",
+                    "Manifest, DEX, edit, compare, install, re-sign",
                     () -> showApkSheet(file));
+        }
+        if (!file.isDirectory() && isBinaryFile(file)) {
+            ui.sheetRow(sheet, R.drawable.ic_hex, "Analyze binary",
+                    "Headers, sections, imports, strings",
+                    () -> openAnalyzer(file));
+            ui.sheetRow(sheet, R.drawable.ic_search,
+                    "Binary advanced tools",
+                    "Disassembly, packer, VirusTotal, resources",
+                    () -> showBinaryAdvanced(file));
+        }
+        if (!file.isDirectory()
+                && (isAudioFile(file) || isVideoFile(file))) {
+            ui.sheetRow(sheet, R.drawable.ic_play, "Play media",
+                    "Built-in player with playlist",
+                    () -> openMedia(file));
+        }
+        if (!file.isDirectory() && isOfficeFile(file)) {
+            ui.sheetRow(sheet, R.drawable.ic_pdf, "Read document",
+                    "Office / EPUB text viewer",
+                    () -> openOffice(file));
+        }
+        if (!file.isDirectory() && extOf(file).equals("svg")) {
+            ui.sheetRow(sheet, R.drawable.ic_image, "View SVG", null,
+                    () -> openSvg(file));
+        }
+        if (!file.isDirectory()) {
+            String ext = extOf(file);
+            if (ext.equals("pakraenc")) {
+                ui.sheetRow(sheet, R.drawable.ic_lock, "Decrypt (AES)",
+                        "Password decrypt to original file",
+                        () -> promptCrypto(file, false));
+            } else {
+                ui.sheetRow(sheet, R.drawable.ic_lock, "Encrypt (AES)",
+                        "AES-256-GCM with password",
+                        () -> promptCrypto(file, true));
+            }
+            ui.sheetRow(sheet, R.drawable.ic_batch, "Split file",
+                    "Split into numbered parts",
+                    () -> promptSplit(file));
+            if (ext.matches("\\d{3}")) {
+                ui.sheetRow(sheet, R.drawable.ic_batch, "Merge parts",
+                        "Join .001 .002 parts back together",
+                        () -> runWithProgress("Merging parts...", () -> {
+                            File out = PowerTools.mergeParts(file);
+                            return "Merged into " + out.getName();
+                        }));
+            }
+            ui.sheetRow(sheet, R.drawable.ic_grep, "Compare / diff",
+                    "Pick a second file to diff against",
+                    () -> startDiffPick(file));
+            if (ext.equals("json") || ext.equals("xml")) {
+                ui.sheetRow(sheet, R.drawable.ic_code,
+                        "Format " + ext.toUpperCase(Locale.ROOT),
+                        "Pretty-print or minify",
+                        () -> showFormatSheet(file));
+            }
+            if (Thumbs.isImage(file.getName())) {
+                ui.sheetRow(sheet, R.drawable.ic_image, "Image tools",
+                        "Resize, compress, convert JPG/PNG/WebP",
+                        () -> showImageToolsSheet(file));
+            }
+            if (ext.equals("pdf")) {
+                ui.sheetRow(sheet, R.drawable.ic_pdf, "Open PDF viewer",
+                        null, () -> openPdf(file));
+            }
+            if (ext.equals("db") || ext.equals("sqlite")
+                    || ext.equals("sqlite3")) {
+                ui.sheetRow(sheet, R.drawable.ic_storage,
+                        "Open SQLite viewer", null,
+                        () -> openSqlite(file));
+            }
+            ui.sheetRow(sheet, R.drawable.ic_checksum,
+                    "SHA-256 speed test", "Hash speed and digest",
+                    () -> showReport("SHA-256 speed - " + file.getName(),
+                            () -> MiscAdvanced.sha256SpeedTest(file)));
+            ui.sheetRow(sheet, R.drawable.ic_star,
+                    "Plugins for this file",
+                    "Open with an installed Pakra plugin",
+                    () -> showPluginsForFile(file));
+        }
+        ui.sheetRow(sheet, R.drawable.ic_copy, "Queue copy here",
+                "Background copy into current folder",
+                () -> showQueuePolicy(
+                        Collections.singletonList(file), false,
+                        currentDir()));
+        ui.sheetRow(sheet, R.drawable.ic_move, "Queue move here",
+                "Background move into current folder",
+                () -> showQueuePolicy(
+                        Collections.singletonList(file), true,
+                        currentDir()));
+        if (file.isDirectory()) {
+            ui.sheetRow(sheet, R.drawable.ic_terminal, "Terminal here",
+                    null, () -> openTerminal(file, false, false));
+            ui.sheetRow(sheet, R.drawable.ic_server,
+                    "Share folder (FTP / Wi-Fi)",
+                    "Start a server for this folder",
+                    this::showServersScreen);
         }
         ui.sheetRow(sheet, R.drawable.ic_copy_path, "Copy path", null,
                 () -> copyToClipboard(file.getAbsolutePath()));
@@ -1825,6 +2364,12 @@ public class MainActivity extends Activity {
                 addBarAction(actions, R.drawable.ic_dual, "To pane",
                         () -> copyMoveTo(selectedFiles(), other.dir, false));
             }
+            addBarAction(actions, R.drawable.ic_copy, "Queue copy",
+                    () -> showQueuePolicy(selectedFiles(), false,
+                            currentDir()));
+            addBarAction(actions, R.drawable.ic_move, "Queue move",
+                    () -> showQueuePolicy(selectedFiles(), true,
+                            currentDir()));
             addBarAction(actions, R.drawable.ic_compress, "Compress",
                     this::showCompressDialog);
             addBarAction(actions, R.drawable.ic_share, "Share",
@@ -1858,6 +2403,9 @@ public class MainActivity extends Activity {
             bottomBar.addView(count);
             addBarAction(bottomBar, R.drawable.ic_paste, "Paste here",
                     this::pasteClipboard);
+            addBarAction(bottomBar, R.drawable.ic_copy, "Queue here",
+                    () -> showQueuePolicy(new ArrayList<>(clipboard),
+                            clipboardCut, currentDir()));
             addBarAction(bottomBar, R.drawable.ic_close, "Cancel", () -> {
                 clipboard.clear();
                 updateBottomBar();
@@ -1955,6 +2503,14 @@ public class MainActivity extends Activity {
             overlayBackStack.clear();
             overlayHolder.setVisibility(View.GONE);
             fab.setVisibility(View.VISIBLE);
+        }
+        if (!confirmDelete) {
+            runWithProgress("Moving to trash...", () -> {
+                for (File f : files) FileOps.moveToTrash(f);
+                selected.clear();
+                return "Moved " + files.size() + " item(s) to trash";
+            });
+            return;
         }
         confirmDialog("Delete " + files.size() + " item(s)?",
                 "Items move to Pakra trash and can be restored. "
@@ -2184,7 +2740,7 @@ public class MainActivity extends Activity {
         EditText nameInput = plainInput("Archive name", base);
         content.addView(nameInput);
         content.addView(ui.divider());
-        final String[] chosen = {"zip"};
+        final String[] chosen = {prefs.getString("archiveFormat", "zip")};
         LinearLayout formatRows = new LinearLayout(this);
         formatRows.setOrientation(LinearLayout.VERTICAL);
         content.addView(formatRows);
@@ -2232,7 +2788,8 @@ public class MainActivity extends Activity {
                             new File(currentDir(), name));
                     List<File> finalSources = new ArrayList<>(sources);
                     runWithProgress("Compressing...", () -> {
-                        ArchiveTools.createArchive(finalSources, dest, format);
+                        ArchiveTools.createArchive(finalSources, dest, format,
+                                prefs.getInt("compressionLevel", 6));
                         selected.clear();
                         return "Created " + dest.getName() + " ("
                                 + FileOps.formatSize(dest.length()) + ")";
@@ -2244,20 +2801,171 @@ public class MainActivity extends Activity {
     // ---- APK tools ------------------------------------------------------------------
 
     private void showApkSheet(final File file) {
-        Ui.Sheet sheet = ui.bottomSheet(this, file.getName(),
-                "APK  -  " + FileOps.formatSize(file.length()));
+        boolean bundle = !extOf(file).equals("apk");
+        Ui.Sheet sheet = ui.floatingTools(this, file.getName(),
+                (bundle ? "App bundle" : "APK") + "  -  "
+                        + FileOps.formatSize(file.length()));
+        sheet.content.addView(ui.sectionHeader("INFO"));
         ui.sheetRow(sheet, R.drawable.ic_info, "APK info",
                 "Package, version, SDK, permissions, signature",
                 () -> showApkInfo(file));
-        ui.sheetRow(sheet, R.drawable.ic_folder_open, "Browse contents",
+        ui.sheetRow(sheet, R.drawable.ic_key, "Permissions risk",
+                "Dangerous permissions explained",
+                () -> showReport("Permissions risk - " + file.getName(),
+                        () -> ApkParsers.permissionsRisk(file, this)));
+        ui.sheetRow(sheet, R.drawable.ic_apps, "Components",
+                "Activities, services, receivers, providers",
+                () -> showReport("Components - " + file.getName(),
+                        () -> ApkParsers.componentsReport(file, this)));
+        ui.sheetRow(sheet, R.drawable.ic_sign, "Signature details",
+                "Certificate, fingerprints, schemes",
+                () -> showSignatureDetails(file));
+        ui.sheetRow(sheet, R.drawable.ic_code, "Native libraries",
+                "Bundled .so files by ABI",
+                () -> showReport("Native libraries - " + file.getName(),
+                        () -> ApkParsers.nativeLibs(file)));
+        ui.sheetRow(sheet, R.drawable.ic_archive, "Zipalign check",
+                "Alignment of stored entries",
+                () -> showReport("Zipalign - " + file.getName(),
+                        () -> ApkParsers.zipalignReport(file)));
+        ui.sheetRow(sheet, R.drawable.ic_archive, "Bundle / splits",
+                "Contained APKs and split inventory",
+                () -> showReport("Bundle - " + file.getName(),
+                        () -> ApkParsers.bundleReport(file)));
+
+        sheet.content.addView(ui.sectionHeader("VIEW"));
+        ui.sheetRow(sheet, R.drawable.ic_code, "Manifest XML",
+                "Decoded AndroidManifest.xml",
+                () -> showReport("Manifest - " + file.getName(),
+                        () -> ApkParsers.manifestXml(file)));
+        ui.sheetRow(sheet, R.drawable.ic_list, "resources.arsc strings",
+                "All resource string pools",
+                () -> showReport("ARSC strings - " + file.getName(),
+                        () -> ApkParsers.arscStrings(file)));
+        ui.sheetRow(sheet, R.drawable.ic_search,
+                "Search resources by ID or text", null,
+                () -> inputDialog("Search resources",
+                        "Resource ID (0x7f...) or text to find",
+                        "0x7f0a0001 or app name", "", "Search",
+                        query -> showReport("Resource search - "
+                                        + file.getName(),
+                                () -> ApkAdvanced.arscSearchById(file,
+                                        query))));
+        ui.sheetRow(sheet, R.drawable.ic_code, "DEX report",
+                "Classes, methods, strings per DEX",
+                () -> showReport("DEX - " + file.getName(),
+                        () -> ApkParsers.dexReport(file)));
+        ui.sheetRow(sheet, R.drawable.ic_list, "Class list",
+                "Pick a class: smali-like and pseudo-Java",
+                () -> showDexClasses(file));
+        ui.sheetRow(sheet, R.drawable.ic_grep, "Cross-references (xref)",
+                "Where a class, method or string is used",
+                () -> inputDialog("Cross-references", null,
+                        "Class, method or string", "", "Search",
+                        query -> showReport("Xref: " + query,
+                                () -> ApkAdvanced.xref(file, query))));
+        ui.sheetRow(sheet, R.drawable.ic_key, "Secret finder",
+                "API keys, tokens and URLs in the APK",
+                () -> showReport("Secrets - " + file.getName(),
+                        () -> ApkAdvanced.secretFinder(file)));
+        ui.sheetRow(sheet, R.drawable.ic_lock, "Anti-tamper scan",
+                "Root, emulator and signature checks",
+                () -> showReport("Anti-tamper - " + file.getName(),
+                        () -> ApkAdvanced.antiTamperScan(file, this)));
+        ui.sheetRow(sheet, R.drawable.ic_search, "Search DEX strings",
+                null, () -> inputDialog("Search DEX", null,
+                        "Text to find in DEX strings", "", "Search",
+                        query -> showReport("DEX search: " + query,
+                                () -> DexEditor.searchDex(
+                                        readDexBytes(file), query))));
+
+        sheet.content.addView(ui.sectionHeader("EDIT"));
+        ui.sheetRow(sheet, R.drawable.ic_edit, "Replace manifest string",
+                "Same or shorter text, writes a modified copy",
+                () -> promptPoolReplace(file, "AndroidManifest.xml",
+                        "manifest"));
+        ui.sheetRow(sheet, R.drawable.ic_edit, "Replace arsc string",
+                "Same or shorter text, writes a modified copy",
+                () -> promptPoolReplace(file, "resources.arsc", "arsc"));
+        ui.sheetRow(sheet, R.drawable.ic_edit, "Replace DEX string",
+                "Exact same length only",
+                () -> promptDexReplace(file));
+        ui.sheetRow(sheet, R.drawable.ic_download,
+                "Export translation CSV",
+                "To Download/Pakra for editing",
+                () -> exportTranslationCsv(file));
+        ui.sheetRow(sheet, R.drawable.ic_folder_open,
+                "Import translation CSV",
+                "From Download/Pakra/translation.csv or pick a file",
+                () -> importTranslationCsv(file));
+        ui.sheetRow(sheet, R.drawable.ic_copy, "Clone attempt",
+                "New package and label, then re-sign",
+                () -> promptClone(file));
+        ui.sheetRow(sheet, R.drawable.ic_analytics, "Shrinker report",
+                "Largest entries and removal candidates",
+                () -> showReport("Shrinker - " + file.getName(),
+                        () -> ApkAdvanced.shrinkerReport(file)));
+        ui.sheetRow(sheet, R.drawable.ic_compress, "Shrink copy",
+                "Remove entries you name from the report",
+                () -> promptShrinkCopy(file));
+        ui.sheetRow(sheet, R.drawable.ic_extract, "Extract resources",
+                "Icons and res files to Download/Pakra",
+                () -> extractResourcesAction(file));
+        ui.sheetRow(sheet, R.drawable.ic_folder_open, "Extract project",
+                "Unpack to an editable project folder",
+                () -> extractProjectAction(file));
+        ui.sheetRow(sheet, R.drawable.ic_archive, "Rebuild project",
+                "Pack a project folder back into an APK",
+                () -> promptRebuildProject(file));
+        ui.sheetRow(sheet, R.drawable.ic_test_archive, "DEX repair report",
+                "Header, checksum and signature state",
+                () -> showReport("DEX repair - " + file.getName(),
+                        () -> ApkAdvanced.dexRepairReport(
+                                readDexBytes(file))));
+        ui.sheetRow(sheet, R.drawable.ic_edit, "Repair DEX copy",
+                "Fix DEX checksum and signature, modified copy",
+                () -> repairDexAction(file));
+
+        sheet.content.addView(ui.sectionHeader("COMPARE"));
+        ui.sheetRow(sheet, R.drawable.ic_grep, "Compare with APK",
+                "Pick a second APK", () -> pickFile(other ->
+                        showReport("Compare APKs",
+                                () -> ApkParsers.compareApks(file, other,
+                                        this))));
+        ui.sheetRow(sheet, R.drawable.ic_code, "Compare DEX",
+                "Pick a second APK", () -> pickFile(other ->
+                        showReport("Compare DEX",
+                                () -> ApkAdvanced.dexCompare(file,
+                                        other))));
+        ui.sheetRow(sheet, R.drawable.ic_list, "Compare resources.arsc",
+                "Pick a second APK", () -> pickFile(other ->
+                        showReport("Compare ARSC",
+                                () -> ApkAdvanced.arscCompare(file,
+                                        other))));
+
+        sheet.content.addView(ui.sectionHeader("PACKAGE"));
+        ui.sheetRow(sheet, R.drawable.ic_folder_open,
+                "Browse / inject contents",
                 "Inject, replace or remove entries",
                 () -> browseArchive(file));
-        ui.sheetRow(sheet, R.drawable.ic_install, "Install", null,
-                () -> installApk(file));
         ui.sheetRow(sheet, R.drawable.ic_extract, "Extract here", null,
                 () -> extractArchive(file, file.getParentFile()));
-        ui.sheetRow(sheet, R.drawable.ic_test_archive, "Test archive", null,
-                () -> testArchive(file));
+        ui.sheetRow(sheet, R.drawable.ic_extract_apk,
+                "Extract resources / icons", null,
+                () -> extractResourcesAction(file));
+        if (bundle) {
+            ui.sheetRow(sheet, R.drawable.ic_archive, "Merge splits",
+                    "Combine bundle splits into one APK",
+                    () -> mergeSplitsAction(file));
+        }
+        ui.sheetRow(sheet, R.drawable.ic_install, "Install", null,
+                () -> installApk(file));
+        ui.sheetRow(sheet, R.drawable.ic_sign, "Re-sign APK",
+                "V1/V2/V3 with your keystore or a generated one",
+                () -> showSignSheet(file));
+        ui.sheetRow(sheet, R.drawable.ic_copy, "Clone info",
+                "Package identity and clone requirements",
+                () -> showCloneInfo(file));
         ui.sheetRow(sheet, R.drawable.ic_checksum, "Checksum", null,
                 () -> showChecksum(file));
         ui.sheetRow(sheet, R.drawable.ic_properties, "Properties", null,
@@ -2455,7 +3163,7 @@ public class MainActivity extends Activity {
         confirmDialog("Remove entry?",
                 entry.name + "\n\nA modified copy is written beside the "
                         + "original; the original stays untouched. Modified "
-                        + "APKs need re-signing before install (later phase).",
+                        + "APKs can be re-signed from APK tools before install.",
                 "Delete", () -> runWithProgress("Writing modified copy...",
                         () -> {
                             File out = ZipTools.rewrite(archive,
@@ -2482,9 +3190,83 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode,
                                     Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_INJECT || resultCode != RESULT_OK
-                || data == null || data.getData() == null
-                || pendingInjectArchive == null) {
+        if (requestCode == REQ_VAULT_UNLOCK) {
+            if (resultCode == RESULT_OK) {
+                vaultUnlocked = true;
+                showVaultScreen();
+            } else {
+                toast("Vault locked");
+            }
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null
+                || data.getData() == null) {
+            return;
+        }
+        if (requestCode == REQ_SAF_TREE) {
+            Uri treeUri = data.getData();
+            SafStorage.takePersistable(this, data);
+            String label = pendingSafLabel == null ? "Storage"
+                    : pendingSafLabel;
+            String rootId = SafStorage.rootDocumentId(treeUri.toString());
+            String display = SafStorage.displayName(this,
+                    treeUri.toString(), rootId);
+            if (!display.isEmpty() && !"Folder".equals(label)) {
+                label = label + " (" + display + ")";
+            } else if ("Folder".equals(label)) {
+                label = display.isEmpty() ? "Folder" : display;
+            }
+            SafStorage.save(this, label, treeUri.toString());
+            toast("Storage added: " + label);
+            showSafScreen(label, treeUri.toString(), rootId);
+            return;
+        }
+        if (requestCode == REQ_DIFF_PICK) {
+            Uri uri = data.getData();
+            File first = pendingDiffFile;
+            if (first == null) return;
+            runWithProgress("Comparing...", () -> {
+                File temp = copyUriToCache(uri, "diff_");
+                String diff = PowerTools.diffFiles(first, temp);
+                uiHandler.post(() -> infoDialog("Diff: " + first.getName()
+                        + " vs " + queryDisplayName(uri), diff));
+                return null;
+            });
+            return;
+        }
+        if (requestCode == REQ_KEYSTORE_PICK) {
+            Uri uri = data.getData();
+            File apk = pendingSignApk;
+            if (apk == null) return;
+            io.execute(() -> {
+                try {
+                    File ks = copyUriToCache(uri, "keystore_");
+                    uiHandler.post(() -> promptSignPasswords(apk, ks));
+                } catch (Exception e) {
+                    uiHandler.post(() -> toast(
+                            "Keystore read failed: " + e.getMessage()));
+                }
+            });
+            return;
+        }
+        if (requestCode == REQ_PICK_FILE) {
+            Uri uri = data.getData();
+            java.util.function.Consumer<File> action = pendingFilePick;
+            pendingFilePick = null;
+            if (action == null) return;
+            io.execute(() -> {
+                try {
+                    File picked = copyUriToCache(uri, "pick_");
+                    uiHandler.post(() -> action.accept(picked));
+                } catch (Exception e) {
+                    uiHandler.post(() -> toast(
+                            "Could not read picked file: "
+                                    + e.getMessage()));
+                }
+            });
+            return;
+        }
+        if (requestCode != REQ_INJECT || pendingInjectArchive == null) {
             return;
         }
         Uri uri = data.getData();
@@ -2507,8 +3289,24 @@ public class MainActivity extends Activity {
                     targetEntry, temp);
             temp.delete();
             return "Injected " + targetEntry + " into " + out.getName()
-                    + " (re-sign modified APKs before install)";
+                    + " (re-sign from APK tools before install)";
         });
+    }
+
+    private File copyUriToCache(Uri uri, String prefix) throws Exception {
+        File temp = new File(getCacheDir(),
+                prefix + System.currentTimeMillis() + "_"
+                        + queryDisplayName(uri));
+        try (InputStream in = new BufferedInputStream(
+                getContentResolver().openInputStream(uri));
+             OutputStream out = new BufferedOutputStream(
+                     new FileOutputStream(temp))) {
+            if (in == null) throw new IllegalStateException("No stream");
+            byte[] buffer = new byte[128 * 1024];
+            int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        }
+        return temp;
     }
 
     private String queryDisplayName(Uri uri) {
@@ -2571,6 +3369,7 @@ public class MainActivity extends Activity {
     // ---- overlay screen framework -----------------------------------------------------
 
     private LinearLayout overlayScreen(String title, String subtitle) {
+        screenToken++;
         overlayHolder.removeAllViews();
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -2589,10 +3388,14 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView titleView = ui.text(title, 18, ui.text, true);
         titleView.setSingleLine(true);
+        titleView.setEllipsize(
+                android.text.TextUtils.TruncateAt.MIDDLE);
         titles.addView(titleView);
         if (subtitle != null && !subtitle.isEmpty()) {
             TextView sub = ui.text(subtitle, 11, ui.muted, false);
             sub.setSingleLine(true);
+            sub.setEllipsize(
+                    android.text.TextUtils.TruncateAt.MIDDLE);
             titles.addView(sub);
         }
         top.addView(titles);
@@ -2716,6 +3519,7 @@ public class MainActivity extends Activity {
                         toast("Type a search query");
                         return;
                     }
+                    MiscAdvanced.saveSearchHistory(this, searchQuery);
                     archiveFile = null;
                     searchMode = true;
                     selected.clear();
@@ -2729,6 +3533,30 @@ public class MainActivity extends Activity {
                         searchQuery = "";
                         closeOverlay();
                         loadCurrent();
+                    }));
+        }
+        java.util.List<String> pastSearches =
+                MiscAdvanced.searchHistory(this);
+        if (!pastSearches.isEmpty()) {
+            content.addView(ui.sectionHeader("RECENT SEARCHES"));
+            for (String past : pastSearches) {
+                final String query = past;
+                content.addView(ui.flatRow(R.drawable.ic_history, query,
+                        null, null, ui.accent, () -> {
+                            searchQuery = query;
+                            MiscAdvanced.saveSearchHistory(this, query);
+                            archiveFile = null;
+                            searchMode = true;
+                            selected.clear();
+                            closeOverlay();
+                            loadCurrent();
+                        }));
+            }
+            content.addView(ui.flatRow(R.drawable.ic_clean,
+                    "Clear search history", null, null, ui.danger,
+                    () -> {
+                        MiscAdvanced.clearSearchHistory(this);
+                        showSearchScreen();
                     }));
         }
         content.addView(ui.sectionHeader("QUICK SEARCHES"));
@@ -2783,12 +3611,176 @@ public class MainActivity extends Activity {
                         : "Rename " + selected.size() + " selected",
                 null, ui.accent, this::showBatchRename));
         content.addView(ui.flatRow(R.drawable.ic_checksum, "Checksum tool",
-                "Pick a file from the list, long-press, Checksum", null,
-                ui.accent, () -> toast(
-                        "Long-press a file, then tap Checksum")));
+                "Pick a file: MD5, SHA-1, SHA-256, SHA-512", null,
+                ui.accent, () -> pickFile(this::showChecksum)));
+        content.addView(ui.flatRow(R.drawable.ic_checksum,
+                "SHA-256 speed test", "Pick a file to hash and time",
+                null, ui.accent, () -> pickFile(file ->
+                        showReport("SHA-256 speed - " + file.getName(),
+                                () -> MiscAdvanced
+                                        .sha256SpeedTest(file)))));
         content.addView(ui.flatRow(R.drawable.ic_compress,
                 "Compress folder", "ZIP, TAR.GZ, 7Z, TAR.XZ, TAR.BZ2",
                 null, ui.accent, this::showCompressDialog));
+        content.addView(ui.sectionHeader("PLATFORM"));
+        content.addView(ui.flatRow(R.drawable.ic_terminal, "Terminal",
+                "Shell in this folder", null, ui.accent,
+                () -> openTerminal(currentDir(), false, false)));
+        content.addView(ui.flatRow(R.drawable.ic_root, "Root shell",
+                "su shell (rooted phones)", null, ui.accent,
+                () -> openTerminal(currentDir(), true, false)));
+        content.addView(ui.flatRow(R.drawable.ic_list, "Logcat viewer",
+                "Live Android logs with filter", null, ui.accent,
+                () -> openTerminal(currentDir(), false, true)));
+        content.addView(ui.flatRow(R.drawable.ic_lock, "Vault",
+                "AES-256-GCM encrypt and decrypt files", null, ui.accent,
+                this::showVaultScreen));
+        content.addView(ui.flatRow(R.drawable.ic_server, "Servers",
+                "FTP server and Wi-Fi transfer", null, ui.accent,
+                this::showServersScreen));
+        content.addView(ui.flatRow(R.drawable.ic_download,
+                "Download manager", "Download from URL to this folder",
+                null, ui.accent, this::promptDownload));
+        content.addView(ui.flatRow(R.drawable.ic_cloud, "Network storage",
+                "FTP, SFTP and WebDAV clients", null, ui.accent,
+                this::showAddStorage));
+        content.addView(ui.flatRow(R.drawable.ic_sd, "External and SAF",
+                "SD, USB, Android/data, obb", null, ui.accent,
+                this::showExternalStorage));
+        content.addView(ui.flatRow(R.drawable.ic_root, "Root storage",
+                "Browse / with real su", null, ui.accent,
+                this::showRootScreen));
+        content.addView(ui.flatRow(R.drawable.ic_phone, "Device info",
+                "Storage, battery, RAM, Android, CPU", null, ui.accent,
+                this::showDeviceInfoScreen));
+        content.addView(ui.sectionHeader("EDITORS AND VIEWERS"));
+        content.addView(ui.flatRow(R.drawable.ic_code, "Code editor",
+                "Pick a file to edit with syntax highlighting", null,
+                ui.accent, () -> pickFile(this::openEditor)));
+        content.addView(ui.flatRow(R.drawable.ic_pdf, "PDF viewer",
+                "Pick a PDF file", null, ui.accent,
+                () -> pickFile(this::openPdf)));
+        content.addView(ui.flatRow(R.drawable.ic_storage, "SQLite viewer",
+                "Pick a .db or .sqlite file", null, ui.accent,
+                () -> pickFile(this::openSqlite)));
+        content.addView(ui.flatRow(R.drawable.ic_hex, "Binary analyzer",
+                "Pick EXE, DLL or SO to analyze", null, ui.accent,
+                () -> pickFile(this::openAnalyzer)));
+        content.addView(ui.flatRow(R.drawable.ic_apk, "APK tools",
+                "Pick an APK or bundle", null, ui.accent,
+                () -> pickFile(this::showApkSheet)));
+        content.addView(ui.flatRow(R.drawable.ic_play, "Media player",
+                "Pick audio or video", null, ui.accent,
+                () -> pickFile(this::openMedia)));
+        content.addView(ui.flatRow(R.drawable.ic_pdf, "Office / EPUB",
+                "Pick DOCX, XLSX, PPTX or EPUB", null, ui.accent,
+                () -> pickFile(this::openOffice)));
+        content.addView(ui.flatRow(R.drawable.ic_image, "SVG viewer",
+                "Pick an SVG file", null, ui.accent,
+                () -> pickFile(this::openSvg)));
+        if (!prefs.getBoolean("hideTools", false)) {
+            content.addView(ui.sectionHeader("EXTRA TOOLBOX"));
+            String[][] extraTools = {
+                    {"hash", "Hash calculator",
+                            "MD5, SHA-1, SHA-256, SHA-512"},
+                    {"encode", "Encode and decode",
+                            "Base64, hex and URL"},
+                    {"qr", "QR code generator", "Text to QR image"},
+                    {"password", "Password generator",
+                            "Secure random passwords and UUIDs"},
+                    {"regex", "Regex tester",
+                            "Pattern matching with groups"},
+                    {"timestamp", "Timestamp converter",
+                            "Unix time and date, both ways"},
+                    {"color", "Color converter", "HEX, RGB, HSL and HSV"},
+                    {"textstats", "Text statistics",
+                            "Counts and most common words"},
+                    {"markdown", "Markdown preview",
+                            "Live basic rendering"},
+                    {"font", "Font preview", "Preview a TTF or OTF file"},
+                    {"audio", "Audio info and player",
+                            "Metadata and playback"},
+                    {"video", "Video info", "Metadata and thumbnail frame"},
+            };
+            int[] extraIcons = {R.drawable.ic_checksum, R.drawable.ic_code,
+                    R.drawable.ic_grid, R.drawable.ic_key,
+                    R.drawable.ic_grep, R.drawable.ic_history,
+                    R.drawable.ic_theme, R.drawable.ic_list,
+                    R.drawable.ic_edit, R.drawable.ic_font_size,
+                    R.drawable.ic_audio, R.drawable.ic_video};
+            for (int i = 0; i < extraTools.length; i++) {
+                final String mode = extraTools[i][0];
+                content.addView(ui.flatRow(extraIcons[i],
+                        extraTools[i][1], extraTools[i][2], null,
+                        ui.accent, () -> openExtraTool(mode)));
+            }
+        }
+        content.addView(ui.sectionHeader("PLATFORM+"));
+        content.addView(ui.flatRow(R.drawable.ic_copy, "Transfer queue",
+                TransferQueue.activeJobs().size()
+                        + " active, background copy and move",
+                null, ui.accent, () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showTransferQueueScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_code, "Script engine",
+                "JavaScript with a file API, sample included", null,
+                ui.accent, () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showScriptScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_search, "LAN discovery",
+                "Find devices and open ports on your Wi-Fi", null,
+                ui.accent, () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showLanScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_cloud, "Cloud guide",
+                "Nextcloud, WebDAV and cloud storage options", null,
+                ui.accent, () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showCloudScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_cloud,
+                "Nextcloud connect", "Connect through WebDAV", null,
+                ui.accent, this::promptNextcloud));
+        content.addView(ui.flatRow(R.drawable.ic_star, "Plugins",
+                PluginApi.discover(this).size() + " plugin(s) installed",
+                null, ui.accent, () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showPluginsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_refresh, "Check updates",
+                "Latest Pakra release, download and install", null,
+                ui.accent, () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showUpdaterScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_save, "Export settings",
+                "Save Pakra settings to Download/Pakra", null,
+                ui.accent, this::exportSettingsAction));
+        content.addView(ui.flatRow(R.drawable.ic_folder_open,
+                "Import settings", "Pick a pakra-settings.json file",
+                null, ui.accent, this::importSettingsAction));
+        content.addView(ui.flatRow(R.drawable.ic_edit, "Translator",
+                "Offline dictionary translation", null, ui.accent,
+                () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showTranslatorScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_archive,
+                "Archive support", "Formats Pakra can open and create",
+                null, ui.accent, () -> showReportText("Archive support",
+                        MiscAdvanced.archiveSupportNote())));
+        content.addView(ui.flatRow(R.drawable.ic_server, "SMB client",
+                "Windows and Samba shares (SMB2/SMB3)", null,
+                ui.accent, this::promptSmb));
+        content.addView(ui.flatRow(R.drawable.ic_root, "Shizuku",
+                "Status, permission, Android/data, shell", null,
+                ui.accent, () -> {
+                    pushOverlay(this::showToolsScreen);
+                    showShizukuScreen();
+                }));
         content.addView(ui.sectionHeader("LIBRARY"));
         content.addView(ui.flatRow(R.drawable.ic_trash_bin, "Trash",
                 FileOps.trashItems().size() + " items, restore or empty",
@@ -2859,7 +3851,10 @@ public class MainActivity extends Activity {
                 total += size;
                 byCategory.merge(category(f.getName()), size, Long::sum);
                 File parent = f.getParentFile();
-                String folder = parent == null ? "/" : parent.getName();
+                // Key by full path: same-named folders in different
+                // places must not merge into one wrong total.
+                String folder = parent == null ? "/"
+                        : parent.getAbsolutePath();
                 byFolder.merge(folder, size, Long::sum);
             }
             List<Map.Entry<String, Long>> categories =
@@ -2910,10 +3905,13 @@ public class MainActivity extends Activity {
                 int shown = Math.min(folders.size(), 20);
                 for (int i = 0; i < shown; i++) {
                     Map.Entry<String, Long> entry = folders.get(i);
+                    final File folder = new File(entry.getKey());
+                    String folderName = folder.getName().isEmpty()
+                            ? entry.getKey() : folder.getName();
                     content.addView(ui.flatRow(R.drawable.ic_folder,
-                            entry.getKey(), null,
+                            folderName, entry.getKey(),
                             FileOps.formatSize(entry.getValue()),
-                            0xFFF2A93B, null));
+                            0xFFF2A93B, () -> goTo(folder)));
                 }
                 stagger(content);
             });
@@ -3102,6 +4100,16 @@ public class MainActivity extends Activity {
         EditText replace = plainInput("Replace with", "");
         EditText numbering = plainInput(
                 "Numbering start (blank = off), e.g. 1", "");
+        EditText template = plainInput(
+                "Template (optional): {name} {n} {n:03} {date} {ext}",
+                "");
+        content.addView(template);
+        for (String past : MiscAdvanced.renameHistory(this)) {
+            final String pastTemplate = past;
+            content.addView(ui.flatRow(R.drawable.ic_history,
+                    pastTemplate, "Tap to reuse this template", null,
+                    ui.accent, () -> template.setText(pastTemplate)));
+        }
         content.addView(prefix);
         content.addView(suffix);
         content.addView(find);
@@ -3118,6 +4126,11 @@ public class MainActivity extends Activity {
                     String replaceText = replace.getText().toString();
                     String numberingText = numbering.getText().toString()
                             .trim();
+                    String templateText = template.getText().toString()
+                            .trim();
+                    if (!templateText.isEmpty()) {
+                        MiscAdvanced.saveRenameHistory(this, templateText);
+                    }
                     runWithProgress("Renaming...", () -> {
                         int number = numberingText.isEmpty() ? -1
                                 : Integer.parseInt(numberingText);
@@ -3125,9 +4138,26 @@ public class MainActivity extends Activity {
                         List<File> sorted = new ArrayList<>(targets);
                         sorted.sort(Comparator.comparing(
                                 f -> f.getName().toLowerCase(Locale.ROOT)));
+                        int templateIndex = 1;
                         for (File f : sorted) {
                             if (!f.isFile()) continue;
                             String name = f.getName();
+                            if (!templateText.isEmpty()) {
+                                String templated = MiscAdvanced
+                                        .applyTemplate(templateText, name,
+                                                templateIndex++,
+                                                f.lastModified());
+                                templated = templated.replace("/", "_")
+                                        .trim();
+                                if (!templated.isEmpty()
+                                        && !templated.equals(name)) {
+                                    File dest = ZipTools.uniqueFile(
+                                            new File(f.getParentFile(),
+                                                    templated));
+                                    if (f.renameTo(dest)) renamed++;
+                                }
+                                continue;
+                            }
                             String stem = FileOps.stem(name);
                             String ext = name.length() > stem.length()
                                     ? name.substring(stem.length()) : "";
@@ -3348,11 +4378,15 @@ public class MainActivity extends Activity {
                             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
                     TextView name = ui.text(label, 15, ui.text, false);
                     name.setSingleLine(true);
+                    name.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
                     texts.addView(name);
                     TextView sub = ui.text(app.packageName
                             + (system ? "  -  system" : ""), 12, ui.muted,
                             false);
                     sub.setSingleLine(true);
+                    sub.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
                     texts.addView(sub);
                     row.addView(texts);
                     row.setOnClickListener(v -> showAppSheet(app, label));
@@ -3381,6 +4415,12 @@ public class MainActivity extends Activity {
                         return "Extracted to " + dest.getAbsolutePath();
                     });
                 });
+        ui.sheetRow(sheet, R.drawable.ic_download, "Backup app",
+                "APK plus split APKs to Download/Pakra/Backup",
+                () -> backupApp(app, label));
+        ui.sheetRow(sheet, R.drawable.ic_sign, "Signature details",
+                "Certificate and fingerprints",
+                () -> showSignatureDetails(new File(app.sourceDir)));
         ui.sheetRow(sheet, R.drawable.ic_info, "App info",
                 "System settings page", () -> {
                     try {
@@ -3412,15 +4452,1167 @@ public class MainActivity extends Activity {
         sheet.dialog.show();
     }
 
+    // ---- V0.3 platform: terminal / viewers --------------------------------------
+
+    private void openTerminal(File dir, boolean root, boolean logcat) {
+        if (root && !prefs.getBoolean("rootMode", true)) {
+            toast("Root mode is off in Settings");
+            return;
+        }
+        Intent intent = new Intent(this, TerminalActivity.class);
+        intent.putExtra(TerminalActivity.EXTRA_PATH,
+                dir == null ? currentDir().getAbsolutePath()
+                        : dir.getAbsolutePath());
+        intent.putExtra(TerminalActivity.EXTRA_ROOT, root);
+        intent.putExtra(TerminalActivity.EXTRA_LOGCAT, logcat);
+        startActivity(intent);
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private void openPdf(File file) {
+        Intent intent = new Intent(this, PdfActivity.class);
+        intent.putExtra(PdfActivity.EXTRA_PATH, file.getAbsolutePath());
+        startActivity(intent);
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private void openSqlite(File file) {
+        Intent intent = new Intent(this, SqliteActivity.class);
+        intent.putExtra(SqliteActivity.EXTRA_PATH, file.getAbsolutePath());
+        startActivity(intent);
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private void passwordDialog(String title, String message,
+                                java.util.function.Consumer<String> action) {
+        LinearLayout content = dialogContent(title, message);
+        EditText input = plainInput("Password", "");
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        content.addView(input);
+        content.addView(ui.divider());
+        Dialog dialog = ui.centerDialog(this, content);
+        addDialogActions(content, dialog,
+                new String[]{"Cancel", "Continue"},
+                new Runnable[]{null,
+                        () -> action.accept(
+                                input.getText().toString())});
+        dialog.show();
+        input.requestFocus();
+    }
+
+    private void promptCrypto(File file, boolean encrypt) {
+        passwordDialog(encrypt ? "Encrypt file" : "Decrypt file",
+                file.getName() + "\nAES-256-GCM, PBKDF2 key derivation. "
+                        + "Keep the password safe - it cannot be recovered.",
+                password -> {
+                    if (password.length() < 4) {
+                        toast("Password must be at least 4 characters");
+                        return;
+                    }
+                    runWithProgress(encrypt ? "Encrypting..."
+                            : "Decrypting...", () -> {
+                        File out = encrypt
+                                ? PowerTools.encryptFile(file, password)
+                                : PowerTools.decryptFile(file, password);
+                        return (encrypt ? "Encrypted: " : "Decrypted: ")
+                                + out.getName();
+                    });
+                });
+    }
+
+    private void showVaultScreen() {
+        if (prefs.getBoolean("vaultLock", false) && !vaultUnlocked) {
+            android.app.KeyguardManager keyguard =
+                    (android.app.KeyguardManager)
+                            getSystemService(KEYGUARD_SERVICE);
+            if (keyguard != null && keyguard.isDeviceSecure()) {
+                Intent intent = keyguard
+                        .createConfirmDeviceCredentialIntent(
+                                "Unlock Pakra Vault",
+                                "Confirm your device lock");
+                if (intent != null) {
+                    startActivityForResult(intent, REQ_VAULT_UNLOCK);
+                    return;
+                }
+            }
+        }
+        LinearLayout content = overlayScreen("Vault",
+                "AES-256-GCM file encryption");
+        overlayNote(content, "Tap a file in this folder to encrypt it, "
+                + "or tap a .pakraenc file to decrypt it. Originals "
+                + "stay untouched; encrypted copies sit beside them.");
+        File[] files = currentDir().listFiles();
+        if (files != null) {
+            Arrays.sort(files, Comparator.comparing(
+                    f -> f.getName().toLowerCase(Locale.ROOT)));
+            for (File f : files) {
+                if (!f.isFile()) continue;
+                final File file = f;
+                boolean encrypted = file.getName().endsWith(".pakraenc");
+                content.addView(ui.flatRow(
+                        encrypted ? R.drawable.ic_lock
+                                : R.drawable.ic_file,
+                        file.getName(),
+                        FileOps.formatSize(file.length())
+                                + (encrypted ? "  -  encrypted" : ""),
+                        encrypted ? "Decrypt" : "Encrypt", ui.accent,
+                        () -> promptCrypto(file, !encrypted)));
+            }
+        }
+        stagger(content);
+    }
+
+    private void promptSplit(File file) {
+        Ui.Sheet sheet = ui.floatingTools(this, "Split " + file.getName(),
+                FileOps.formatSize(file.length()));
+        long[] sizes = {1024 * 1024L, 5 * 1024 * 1024L,
+                10 * 1024 * 1024L, 25 * 1024 * 1024L,
+                100 * 1024 * 1024L};
+        for (long size : sizes) {
+            final long partSize = size;
+            ui.sheetRow(sheet, R.drawable.ic_batch,
+                    FileOps.formatSize(partSize) + " parts", null,
+                    () -> runWithProgress("Splitting...", () -> {
+                        List<File> parts = PowerTools.splitFile(file,
+                                partSize);
+                        return "Split into " + parts.size() + " parts";
+                    }));
+        }
+        sheet.dialog.show();
+    }
+
+    private void startDiffPick(File file) {
+        pendingDiffFile = file;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_DIFF_PICK);
+            toast("Pick the second file to compare");
+        } catch (Exception e) {
+            toast("No file picker available");
+        }
+    }
+
+    private void showFormatSheet(File file) {
+        boolean json = LanguageIcons.extension(file.getName())
+                .equals("json");
+        Ui.Sheet sheet = ui.floatingTools(this, file.getName(),
+                json ? "JSON tools" : "XML tools");
+        ui.sheetRow(sheet, R.drawable.ic_code, "Format (pretty-print)",
+                "Writes a formatted copy", () -> runWithProgress(
+                        "Formatting...", () -> {
+                            String text = new String(
+                                    Files.readAllBytes(file.toPath()),
+                                    StandardCharsets.UTF_8);
+                            String out = json
+                                    ? PowerTools.formatJson(text)
+                                    : PowerTools.formatXml(text);
+                            File dest = ZipTools.uniqueFile(new File(
+                                    file.getParentFile(),
+                                    FileOps.stem(file.getName())
+                                            + "_formatted."
+                                            + LanguageIcons.extension(
+                                                    file.getName())));
+                            Files.write(dest.toPath(),
+                                    out.getBytes(StandardCharsets.UTF_8));
+                            return "Wrote " + dest.getName();
+                        }));
+        ui.sheetRow(sheet, R.drawable.ic_compress, "Minify",
+                "Writes a minified copy", () -> runWithProgress(
+                        "Minifying...", () -> {
+                            String text = new String(
+                                    Files.readAllBytes(file.toPath()),
+                                    StandardCharsets.UTF_8);
+                            String out = json
+                                    ? PowerTools.minifyJson(text)
+                                    : PowerTools.minifyXml(text);
+                            File dest = ZipTools.uniqueFile(new File(
+                                    file.getParentFile(),
+                                    FileOps.stem(file.getName())
+                                            + "_min."
+                                            + LanguageIcons.extension(
+                                                    file.getName())));
+                            Files.write(dest.toPath(),
+                                    out.getBytes(StandardCharsets.UTF_8));
+                            return "Wrote " + dest.getName();
+                        }));
+        if (json) {
+            ui.sheetRow(sheet, R.drawable.ic_check, "Validate JSON", null,
+                    () -> io.execute(() -> {
+                        String result;
+                        try {
+                            String text = new String(
+                                    Files.readAllBytes(file.toPath()),
+                                    StandardCharsets.UTF_8);
+                            result = PowerTools.validateJson(text);
+                        } catch (Exception e) {
+                            result = "Read failed: " + e.getMessage();
+                        }
+                        String finalResult = result;
+                        uiHandler.post(() -> infoDialog("JSON validation",
+                                finalResult));
+                    }));
+        }
+        sheet.dialog.show();
+    }
+
+    private void showImageToolsSheet(File file) {
+        Ui.Sheet sheet = ui.floatingTools(this, file.getName(),
+                "Image tools");
+        int[] dims = {480, 720, 1080, 1440, 2048};
+        for (int dim : dims) {
+            final int maxDim = dim;
+            ui.sheetRow(sheet, R.drawable.ic_image,
+                    "Resize to " + maxDim + "px", "Quality 85",
+                    () -> runWithProgress("Resizing...", () -> {
+                        File out = PowerTools.resizeImage(file, maxDim, 85);
+                        return "Wrote " + out.getName() + " ("
+                                + FileOps.formatSize(out.length()) + ")";
+                    }));
+        }
+        for (String format : new String[]{"jpg", "png", "webp"}) {
+            ui.sheetRow(sheet, R.drawable.ic_replace,
+                    "Convert to " + format.toUpperCase(Locale.ROOT), null,
+                    () -> runWithProgress("Converting...", () -> {
+                        File out = PowerTools.convertImage(file, format, 90);
+                        return "Wrote " + out.getName();
+                    }));
+        }
+        sheet.dialog.show();
+    }
+
+    // ---- APK signing / signature / clone -----------------------------------------
+
+    private void showSignSheet(File apk) {
+        Ui.Sheet sheet = ui.floatingTools(this, "Re-sign APK",
+                apk.getName() + "  -  V1 + V2 + V3 signing");
+        ui.sheetRow(sheet, R.drawable.ic_key,
+                "Generate keystore and sign",
+                "New RSA key saved to Download/Pakra",
+                () -> promptGenerateAndSign(apk));
+        ui.sheetRow(sheet, R.drawable.ic_folder_open,
+                "Use my keystore file",
+                "Pick .keystore / .jks / .p12, then enter passwords",
+                () -> {
+                    pendingSignApk = apk;
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    try {
+                        startActivityForResult(intent, REQ_KEYSTORE_PICK);
+                    } catch (Exception e) {
+                        toast("No file picker available");
+                    }
+                });
+        ui.sheetRow(sheet, R.drawable.ic_info, "Signature details", null,
+                () -> showSignatureDetails(apk));
+        sheet.dialog.show();
+    }
+
+    private void promptGenerateAndSign(File apk) {
+        passwordDialog("Keystore password",
+                "A new RSA-2048 keystore will be generated in "
+                        + "Download/Pakra. This password protects it - "
+                        + "keep it and the keystore file safe, updates "
+                        + "must use the same key.",
+                password -> {
+                    if (password.length() < 6) {
+                        toast("Use at least 6 characters");
+                        return;
+                    }
+                    runWithProgress("Generating key and signing...",
+                            () -> {
+                                File dir = new File(Environment
+                                        .getExternalStorageDirectory(),
+                                        "Download/Pakra");
+                                dir.mkdirs();
+                                File ks = ZipTools.uniqueFile(new File(dir,
+                                        "pakra-signing.keystore"));
+                                PowerTools.generateKeystore(ks, password,
+                                        "pakra");
+                                File signed = PowerTools.signApk(apk, ks,
+                                        password, "pakra", password);
+                                return "Signed: " + signed.getName()
+                                        + "\nKeystore: " + ks.getName()
+                                        + " in Download/Pakra";
+                            });
+                });
+    }
+
+    /** Settings entry point: generate a signing keystore on its own,
+     *  without needing an APK first. Same keystore the re-sign flow
+     *  creates, saved to Download/Pakra. */
+    private void promptGenerateKeystore() {
+        passwordDialog("Keystore password",
+                "A new RSA-2048 keystore will be generated in "
+                        + "Download/Pakra (alias: pakra). This password "
+                        + "protects it - keep it and the keystore file "
+                        + "safe, updates must use the same key.",
+                password -> {
+                    if (password.length() < 6) {
+                        toast("Use at least 6 characters");
+                        return;
+                    }
+                    runWithProgress("Generating keystore...", () -> {
+                        File dir = pakraDownloadDir();
+                        File ks = ZipTools.uniqueFile(new File(dir,
+                                "pakra-signing.keystore"));
+                        PowerTools.generateKeystore(ks, password,
+                                "pakra");
+                        return "Keystore: " + ks.getName()
+                                + " in Download/Pakra\n"
+                                + "Use it from APK tools, Re-sign APK, "
+                                + "Use my keystore file.";
+                    });
+                });
+    }
+
+    private void promptSignPasswords(File apk, File keystore) {
+        inputDialog("Key alias", "Alias inside " + keystore.getName(),
+                "e.g. pakra", "pakra", "Continue", alias ->
+                        passwordDialog("Keystore password", null,
+                                storePass -> passwordDialog(
+                                        "Key password",
+                                        "Leave same as keystore password "
+                                                + "if unsure",
+                                        keyPass -> runWithProgress(
+                                                "Signing APK...", () -> {
+                                                    File signed = PowerTools
+                                                            .signApk(apk,
+                                                                    keystore,
+                                                                    storePass,
+                                                                    alias,
+                                                                    keyPass
+                                                                            .isEmpty()
+                                                                            ? storePass
+                                                                            : keyPass);
+                                                    return "Signed: "
+                                                            + signed
+                                                                    .getName();
+                                                }))));
+    }
+
+    private void showSignatureDetails(File apk) {
+        io.execute(() -> {
+            String details = PowerTools.apkSignatureDetails(this, apk);
+            uiHandler.post(() -> infoDialog("Signature - " + apk.getName(),
+                    details));
+        });
+    }
+
+    private void showCloneInfo(File apk) {
+        io.execute(() -> {
+            String message;
+            try {
+                PackageInfo info = getPackageManager()
+                        .getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+                if (info == null) {
+                    message = "Not a valid APK.";
+                } else {
+                    message = "Package: " + info.packageName + "\n"
+                            + "Version: " + info.versionName + "\n\n"
+                            + "A true clone (install beside the original) "
+                            + "needs the package name rewritten inside "
+                            + "AndroidManifest.xml and resources.arsc, "
+                            + "then re-signing.\n\n"
+                            + "Use Clone attempt in APK tools (EDIT "
+                            + "section): it does a same-length package "
+                            + "and label replacement, then re-signs the "
+                            + "copy. That is a best-effort attempt, not a "
+                            + "full binary rewrite. Some apps "
+                            + "also check their package in native code "
+                            + "or providers, so a clone is not "
+                            + "guaranteed to run.";
+                }
+            } catch (Exception e) {
+                message = "Clone info failed: " + e.getMessage();
+            }
+            String finalMessage = message;
+            uiHandler.post(() -> infoDialog("Clone info", finalMessage));
+        });
+    }
+
+    private void backupApp(ApplicationInfo app, String label) {
+        runWithProgress("Backing up " + label + "...", () -> {
+            File dir = new File(Environment.getExternalStorageDirectory(),
+                    "Download/Pakra/Backup/"
+                            + label.replaceAll("[^A-Za-z0-9._-]", "_"));
+            dir.mkdirs();
+            FileOps.copyRecursive(new File(app.sourceDir),
+                    ZipTools.uniqueFile(new File(dir, "base.apk")));
+            int splits = 0;
+            if (app.splitSourceDirs != null) {
+                for (String split : app.splitSourceDirs) {
+                    FileOps.copyRecursive(new File(split),
+                            ZipTools.uniqueFile(new File(dir,
+                                    new File(split).getName())));
+                    splits++;
+                }
+            }
+            return "Backed up base.apk"
+                    + (splits > 0 ? " + " + splits + " split(s)" : "")
+                    + " to " + dir.getAbsolutePath();
+        });
+    }
+
+    // ---- servers / download / device ----------------------------------------------
+
+    private void showServersScreen() {
+        LinearLayout content = overlayScreen("Servers",
+                "Share " + currentDir().getAbsolutePath());
+        int ftpPort = prefs.getInt("ftpPort", 2121);
+        int httpPort = prefs.getInt("httpPort", 8080);
+        overlayNote(content, "Servers run only while Pakra is open, on "
+                + "your local network. Stop them when done.");
+        content.addView(ui.sectionHeader("FTP SERVER"));
+        content.addView(ui.flatRow(R.drawable.ic_server, "FTP server",
+                Servers.ftpInfo(),
+                Servers.isFtpRunning() ? "Stop" : "Start", ui.accent,
+                () -> {
+                    if (Servers.isFtpRunning()) {
+                        Servers.stopFtp();
+                        showServersScreen();
+                    } else {
+                        String user = prefs.getString("ftpUser", "pakra");
+                        String pass = prefs.getString("ftpPass", "pakra");
+                        io.execute(() -> {
+                            try {
+                                String info = Servers.startFtp(currentDir(),
+                                        ftpPort, user, pass);
+                                uiHandler.post(() -> {
+                                    toast("FTP running: " + info);
+                                    showServersScreen();
+                                });
+                            } catch (Exception e) {
+                                uiHandler.post(() -> toast(
+                                        "FTP failed: " + e.getMessage()));
+                            }
+                        });
+                    }
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_copy_path,
+                "Copy FTP address", Servers.ftpInfo(), null, ui.accent,
+                () -> copyToClipboard(Servers.ftpInfo())));
+        content.addView(ui.sectionHeader("WI-FI TRANSFER (HTTP)"));
+        content.addView(ui.flatRow(R.drawable.ic_cloud,
+                "Wi-Fi transfer server", Servers.httpInfo(),
+                Servers.isHttpRunning() ? "Stop" : "Start", ui.accent,
+                () -> {
+                    if (Servers.isHttpRunning()) {
+                        Servers.stopHttp();
+                        showServersScreen();
+                    } else {
+                        io.execute(() -> {
+                            try {
+                                String info = Servers.startHttp(currentDir(),
+                                        httpPort);
+                                uiHandler.post(() -> {
+                                    toast("Wi-Fi transfer: " + info);
+                                    showServersScreen();
+                                });
+                            } catch (Exception e) {
+                                uiHandler.post(() -> toast("Wi-Fi transfer "
+                                        + "failed: " + e.getMessage()));
+                            }
+                        });
+                    }
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_copy_path,
+                "Copy Wi-Fi address", Servers.httpInfo(), null, ui.accent,
+                () -> copyToClipboard(Servers.httpInfo())));
+        content.addView(ui.sectionHeader("NETWORK CLIENTS"));
+        content.addView(ui.flatRow(R.drawable.ic_server, "FTP client",
+                null, null, ui.accent, () -> promptNetworkConnect("FTP")));
+        content.addView(ui.flatRow(R.drawable.ic_server, "SFTP client",
+                null, null, ui.accent, () -> promptNetworkConnect("SFTP")));
+        content.addView(ui.flatRow(R.drawable.ic_cloud, "WebDAV client",
+                null, null, ui.accent,
+                () -> promptNetworkConnect("WebDAV")));
+        content.addView(ui.flatRow(R.drawable.ic_server, "SMB client",
+                "Windows and Samba shares", null, ui.accent,
+                this::promptSmb));
+        content.addView(ui.flatRow(R.drawable.ic_cloud,
+                "Nextcloud / cloud", "Nextcloud WebDAV and cloud guide",
+                null, ui.accent, this::showCloudScreen));
+        content.addView(ui.flatRow(R.drawable.ic_root, "Shizuku",
+                "Privileged shell and Android/data", null, ui.accent,
+                this::showShizukuScreen));
+        stagger(content);
+    }
+
+    private void promptDownload() {
+        inputDialog("Download from URL",
+                "Saved into " + currentDir().getAbsolutePath(),
+                "https://example.com/file.zip", "", "Download", url -> {
+                    if (!url.startsWith("http://")
+                            && !url.startsWith("https://")) {
+                        toast("Enter an http or https URL");
+                        return;
+                    }
+                    File destDir = currentDir();
+                    runWithProgress("Downloading...", () -> {
+                        File out = PowerTools.downloadFile(url, destDir);
+                        return "Downloaded " + out.getName() + " ("
+                                + FileOps.formatSize(out.length()) + ")";
+                    });
+                });
+    }
+
+    private void showDeviceInfoScreen() {
+        LinearLayout content = overlayScreen("Device info",
+                Build.MANUFACTURER + " " + Build.MODEL);
+        TextView note = overlayNote(content, "Reading device...");
+        io.execute(() -> {
+            String info = PowerTools.deviceInfo(this);
+            uiHandler.post(() -> {
+                content.removeView(note);
+                for (String line : info.split("\n")) {
+                    int split = line.indexOf(':');
+                    if (split > 0) {
+                        content.addView(ui.flatRow(R.drawable.ic_info,
+                                line.substring(0, split).trim(),
+                                line.substring(split + 1).trim(), null,
+                                ui.accent, null));
+                    } else if (!line.trim().isEmpty()) {
+                        overlayNote(content, line);
+                    }
+                }
+                content.addView(ui.flatRow(R.drawable.ic_copy,
+                        "Copy device info", null, null, ui.accent,
+                        () -> copyToClipboard(info)));
+                stagger(content);
+            });
+        });
+    }
+
+    private void autoCleanTrash() {
+        int days = prefs.getInt("trashAutoCleanDays", 30);
+        if (days <= 0) return;
+        io.execute(() -> {
+            long cutoff = System.currentTimeMillis()
+                    - days * 24L * 60 * 60 * 1000;
+            for (File f : FileOps.trashItems()) {
+                if (f.lastModified() < cutoff) {
+                    FileOps.deleteRecursive(f);
+                    new File(FileOps.trashDir(),
+                            f.getName() + ".pakrameta").delete();
+                }
+            }
+        });
+    }
+
+    // ---- SAF storage screen ---------------------------------------------------------
+
+    private void showSafScreen(String label, String treeUri,
+                               String documentId) {
+        LinearLayout content = overlayScreen(label,
+                SafStorage.displayName(this, treeUri, documentId));
+        TextView note = overlayNote(content, "Loading storage...");
+        ui.pulse(note);
+        io.execute(() -> {
+            List<SafStorage.Entry> entries =
+                    SafStorage.list(this, treeUri, documentId);
+            uiHandler.post(() -> {
+                content.removeView(note);
+                if (entries.isEmpty()) {
+                    overlayNote(content, "Empty folder, or access was "
+                            + "revoked. Re-grant it from Add storage.");
+                }
+                content.addView(ui.flatRow(R.drawable.ic_plus,
+                        "New folder", null, null, ui.accent,
+                        () -> inputDialog("New folder", null,
+                                "Folder name", "", "Create", name -> {
+                                    if (name.isEmpty()) return;
+                                    io.execute(() -> {
+                                        boolean ok = SafStorage
+                                                .createFolder(this, treeUri,
+                                                        documentId, name);
+                                        uiHandler.post(() -> {
+                                            toast(ok ? "Created " + name
+                                                    : "Create failed");
+                                            showSafScreen(label, treeUri,
+                                                    documentId);
+                                        });
+                                    });
+                                })));
+                content.addView(ui.flatRow(R.drawable.ic_paste,
+                        "Copy from internal here",
+                        "Pick a file from " + currentDir().getName(), null,
+                        ui.accent,
+                        () -> showSafCopyInSheet(label, treeUri,
+                                documentId)));
+                for (SafStorage.Entry entry : entries) {
+                    content.addView(safRow(label, treeUri, documentId,
+                            entry));
+                }
+                stagger(content);
+            });
+        });
+    }
+
+    private View safRow(String label, String treeUri, String parentId,
+                        SafStorage.Entry entry) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(ui.dp(18), ui.dp(11), ui.dp(18), ui.dp(11));
+        row.setBackground(ui.ripple());
+        row.setClickable(true);
+        row.addView(ui.icon(entry.dir ? R.drawable.ic_folder
+                        : R.drawable.ic_file, 24,
+                entry.dir ? 0xFFF2A93B : ui.accent));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(ui.dp(16), 0, 0, 0);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView name = ui.text(entry.name, 15, ui.text, false);
+        name.setSingleLine(true);
+        name.setEllipsize(
+                android.text.TextUtils.TruncateAt.MIDDLE);
+        texts.addView(name);
+        TextView sub = ui.text(entry.dir ? "Folder - hold for tools"
+                : FileOps.formatSize(entry.size)
+                        + "  -  hold for tools", 12, ui.muted, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(
+                android.text.TextUtils.TruncateAt.MIDDLE);
+        texts.addView(sub);
+        row.addView(texts);
+        row.setOnClickListener(v -> {
+            if (entry.dir) {
+                pushOverlay(() -> showSafScreen(label, treeUri, parentId));
+                showSafScreen(label, treeUri, entry.documentId);
+            } else {
+                copySafOutAndOpen(treeUri, entry);
+            }
+        });
+        row.setOnLongClickListener(v -> {
+            if (haptics) ui.haptic(v);
+            Ui.Sheet sheet = ui.floatingTools(this, entry.name,
+                    entry.dir ? "Folder" : FileOps.formatSize(entry.size));
+            if (!entry.dir) {
+                ui.sheetRow(sheet, R.drawable.ic_open_with,
+                        "Copy out and open", "To Download/Pakra", () ->
+                                copySafOutAndOpen(treeUri, entry));
+                ui.sheetRow(sheet, R.drawable.ic_copy,
+                        "Copy to internal storage",
+                        currentDir().getAbsolutePath(),
+                        () -> runWithProgress("Copying...", () -> {
+                            File out = SafStorage.copyOut(this, treeUri,
+                                    entry, currentDir());
+                            return "Copied " + out.getName();
+                        }));
+            }
+            ui.sheetRow(sheet, R.drawable.ic_rename, "Rename", null,
+                    () -> inputDialog("Rename", null, "New name",
+                            entry.name, "Rename", newName -> {
+                                if (newName.isEmpty()) return;
+                                io.execute(() -> {
+                                    boolean ok = SafStorage.rename(this,
+                                            treeUri, entry, newName);
+                                    uiHandler.post(() -> {
+                                        toast(ok ? "Renamed"
+                                                : "Rename failed");
+                                        showSafScreen(label, treeUri,
+                                                parentId);
+                                    });
+                                });
+                            }));
+            ui.sheetRowTinted(sheet, R.drawable.ic_trash, "Delete", null,
+                    ui.danger, () -> confirmDialog("Delete?",
+                            entry.name, "Delete", () -> io.execute(() -> {
+                                boolean ok = SafStorage.delete(this,
+                                        treeUri, entry);
+                                uiHandler.post(() -> {
+                                    toast(ok ? "Deleted"
+                                            : "Delete failed");
+                                    showSafScreen(label, treeUri, parentId);
+                                });
+                            })));
+            sheet.dialog.show();
+            return true;
+        });
+        ui.pressable(row);
+        return row;
+    }
+
+    private void copySafOutAndOpen(String treeUri, SafStorage.Entry entry) {
+        File destDir = new File(Environment.getExternalStorageDirectory(),
+                "Download/Pakra");
+        runWithProgress("Copying out...", () -> {
+            File out = SafStorage.copyOut(this, treeUri, entry, destDir);
+            uiHandler.post(() -> {
+                closeOverlay();
+                openItem(new Item(out));
+            });
+            return "Copied to " + out.getAbsolutePath();
+        });
+    }
+
+    private void showSafCopyInSheet(String label, String treeUri,
+                                    String documentId) {
+        Ui.Sheet sheet = ui.floatingTools(this, "Copy into storage",
+                "From " + currentDir().getAbsolutePath());
+        File[] files = currentDir().listFiles();
+        if (files != null) {
+            Arrays.sort(files, Comparator.comparing(
+                    f -> f.getName().toLowerCase(Locale.ROOT)));
+            for (File f : files) {
+                if (!f.isFile()) continue;
+                final File file = f;
+                ui.sheetRow(sheet, R.drawable.ic_file, file.getName(),
+                        FileOps.formatSize(file.length()),
+                        () -> runWithProgress("Copying in...", () -> {
+                            SafStorage.copyIn(this, treeUri, documentId,
+                                    file);
+                            uiHandler.post(() -> showSafScreen(label,
+                                    treeUri, documentId));
+                            return "Copied " + file.getName();
+                        }));
+            }
+        }
+        sheet.dialog.show();
+    }
+
+    // ---- root storage screen ----------------------------------------------------------
+
+    private void showRootScreen() {
+        if (!prefs.getBoolean("rootMode", true)) {
+            toast("Root mode is off in Settings");
+            return;
+        }
+        LinearLayout content = overlayScreen("Root storage", "/");
+        TextView note = overlayNote(content,
+                "Checking root access (su)...");
+        ui.pulse(note);
+        io.execute(() -> {
+            RootTools.Status status = RootTools.detect();
+            prefs.edit().putBoolean("rootGranted", status.rooted).apply();
+            uiHandler.post(() -> {
+                content.removeView(note);
+                if (status.rooted) {
+                    overlayNote(content, status.detail);
+                    content.addView(ui.flatRow(R.drawable.ic_root,
+                            "Browse root filesystem", "/",
+                            null, ui.accent,
+                            () -> showRootDirScreen("/")));
+                    content.addView(ui.flatRow(R.drawable.ic_terminal,
+                            "Root terminal", "su shell", null, ui.accent,
+                            () -> openTerminal(new File("/"), true,
+                                    false)));
+                } else {
+                    overlayNote(content, status.detail);
+                    overlayNote(content, "How root works: Pakra uses the "
+                            + "su binary from Magisk, KernelSU or APatch. "
+                            + "Root the phone, open your root manager, "
+                            + "allow Pakra when prompted, then check "
+                            + "again. Without root, Android blocks other "
+                            + "apps' private data - use Add storage "
+                            + "(SAF) for external, Android/data and obb.");
+                    content.addView(ui.flatRow(R.drawable.ic_refresh,
+                            "Check root again", null, null, ui.accent,
+                            this::showRootScreen));
+                    content.addView(ui.flatRow(R.drawable.ic_plus,
+                            "Add storage instead (SAF)", null, null,
+                            ui.accent, this::showAddStorage));
+                }
+                content.addView(ui.sectionHeader("ROOT TOOLS"));
+                content.addView(ui.flatRow(R.drawable.ic_storage,
+                        "Mount info", "ro/rw state of system partitions",
+                        null, ui.accent, () -> showReport("Mount info",
+                                RootTools::mountInfo)));
+                content.addView(ui.flatRow(R.drawable.ic_analytics,
+                        "Disk info", "df -h for all mounts", null,
+                        ui.accent, () -> showReport("Disk info",
+                                RootTools::diskInfo)));
+                content.addView(ui.flatRow(R.drawable.ic_root,
+                        "Remount read-write",
+                        "Try rw remount of a system partition", null,
+                        ui.accent, () -> showRemountSheet(true)));
+                content.addView(ui.flatRow(R.drawable.ic_lock,
+                        "Remount read-only",
+                        "Return a partition to ro", null, ui.accent,
+                        () -> showRemountSheet(false)));
+                stagger(content);
+            });
+        });
+    }
+
+    private void showRootDirScreen(String path) {
+        LinearLayout content = overlayScreen("Root", path);
+        TextView note = overlayNote(content, "Listing as root...");
+        io.execute(() -> {
+            List<RootTools.Entry> entries;
+            String error = null;
+            try {
+                entries = RootTools.list(path);
+            } catch (Exception e) {
+                entries = new ArrayList<>();
+                error = e.getMessage();
+            }
+            List<RootTools.Entry> finalEntries = entries;
+            String finalError = error;
+            uiHandler.post(() -> {
+                content.removeView(note);
+                if (finalError != null) {
+                    overlayNote(content, "Root listing failed: "
+                            + finalError);
+                }
+                if (!path.equals("/")) {
+                    String parent = new File(path).getParent();
+                    content.addView(ui.flatRow(R.drawable.ic_arrow_up,
+                            "Parent folder",
+                            parent == null ? "/" : parent, null, ui.accent,
+                            () -> showRootDirScreen(
+                                    parent == null ? "/" : parent)));
+                }
+                for (RootTools.Entry entry : finalEntries) {
+                    final RootTools.Entry item = entry;
+                    String childPath = path.endsWith("/")
+                            ? path + item.name : path + "/" + item.name;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(ui.dp(18), ui.dp(11), ui.dp(18),
+                            ui.dp(11));
+                    row.setBackground(ui.ripple());
+                    row.setClickable(true);
+                    row.addView(ui.icon(item.dir
+                                    ? R.drawable.ic_folder
+                                    : R.drawable.ic_file, 24,
+                            item.dir ? 0xFFF2A93B : ui.accent));
+                    LinearLayout texts = new LinearLayout(this);
+                    texts.setOrientation(LinearLayout.VERTICAL);
+                    texts.setPadding(ui.dp(16), 0, 0, 0);
+                    TextView name = ui.text(item.name, 15, ui.text,
+                            false);
+                    name.setSingleLine(true);
+                    name.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
+                    texts.addView(name);
+                    TextView sub = ui.text(childPath
+                            + (item.link ? "  -  symlink" : "")
+                            + "  -  hold for tools", 12, ui.muted, false);
+                    sub.setSingleLine(true);
+                    sub.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
+                    texts.addView(sub);
+                    row.addView(texts);
+                    row.setOnClickListener(v -> {
+                        if (item.dir) {
+                            pushOverlay(() -> showRootDirScreen(path));
+                            showRootDirScreen(childPath);
+                        } else {
+                            copyRootOutAndOpen(childPath);
+                        }
+                    });
+                    row.setOnLongClickListener(v -> {
+                        if (haptics) ui.haptic(v);
+                        Ui.Sheet sheet = ui.floatingTools(this, item.name,
+                                childPath);
+                        if (!item.dir) {
+                            ui.sheetRow(sheet, R.drawable.ic_open_with,
+                                    "Copy out and open",
+                                    "To Download/Pakra",
+                                    () -> copyRootOutAndOpen(childPath));
+                            ui.sheetRow(sheet, R.drawable.ic_copy,
+                                    "Copy to internal",
+                                    currentDir().getAbsolutePath(),
+                                    () -> runWithProgress("Copying...",
+                                            () -> {
+                                                File out = RootTools
+                                                        .copyOut(childPath,
+                                                                currentDir());
+                                                return "Copied "
+                                                        + out.getName();
+                                            }));
+                        }
+                        ui.sheetRow(sheet, R.drawable.ic_properties,
+                                "Root info", null, () -> io.execute(() -> {
+                                    String info = RootTools.info(childPath);
+                                    uiHandler.post(() -> infoDialog(
+                                            item.name, info));
+                                }));
+                        ui.sheetRow(sheet, R.drawable.ic_properties,
+                                "Permissions info",
+                                "Mode, owner, SELinux context",
+                                () -> showReport("Permissions - "
+                                                + item.name,
+                                        () -> RootTools
+                                                .permissionsInfo(
+                                                        childPath)));
+                        ui.sheetRow(sheet, R.drawable.ic_key,
+                                "chmod (root)", "e.g. 755 or u+x",
+                                () -> promptRootChmod(childPath, path));
+                        ui.sheetRow(sheet, R.drawable.ic_key,
+                                "chown (root)", "e.g. root:shell",
+                                () -> promptRootChown(childPath, path));
+                        ui.sheetRow(sheet, R.drawable.ic_copy,
+                                "Copy as root to...",
+                                "Destination path prompt",
+                                () -> promptRootCopyMove(childPath,
+                                        path, false));
+                        ui.sheetRow(sheet, R.drawable.ic_move,
+                                "Move as root to...",
+                                "Destination path prompt",
+                                () -> promptRootCopyMove(childPath,
+                                        path, true));
+                        ui.sheetRowTinted(sheet, R.drawable.ic_trash,
+                                "Delete as root", null, ui.danger,
+                                () -> confirmDialog("Delete as root?",
+                                        childPath, "Delete",
+                                        () -> runWithProgress(
+                                                "Deleting...", () -> {
+                                                    RootTools.delete(
+                                                            childPath);
+                                                    uiHandler.post(() ->
+                                                            showRootDirScreen(
+                                                                    path));
+                                                    return "Deleted "
+                                                            + item.name;
+                                                })));
+                        sheet.dialog.show();
+                        return true;
+                    });
+                    ui.pressable(row);
+                    content.addView(row);
+                }
+                stagger(content);
+            });
+        });
+    }
+
+    private void copyRootOutAndOpen(String rootPath) {
+        File destDir = new File(Environment.getExternalStorageDirectory(),
+                "Download/Pakra");
+        runWithProgress("Copying out as root...", () -> {
+            File out = RootTools.copyOut(rootPath, destDir);
+            uiHandler.post(() -> {
+                closeOverlay();
+                openItem(new Item(out));
+            });
+            return "Copied to " + out.getAbsolutePath();
+        });
+    }
+
+    // ---- network clients ----------------------------------------------------------------
+
+    private void promptNetworkConnect(String kind) {
+        String lastHost = prefs.getString("netHost" + kind, "");
+        String lastUser = prefs.getString("netUser" + kind, "");
+        boolean webdav = kind.equals("WebDAV");
+        inputDialog(kind + " client",
+                webdav ? "Full WebDAV URL" : "Server host or IP",
+                webdav ? "https://example.com/dav/" : "ftp.example.com",
+                lastHost, "Continue", host -> {
+                    if (host.isEmpty()) return;
+                    if (webdav) {
+                        promptNetworkCredentials(kind, host, 0, lastUser,
+                                host);
+                    } else {
+                        int defaultPort = kind.equals("SFTP") ? 22 : 21;
+                        inputDialog(kind + " port", null,
+                                String.valueOf(defaultPort),
+                                String.valueOf(defaultPort), "Continue",
+                                portText -> {
+                                    int port = defaultPort;
+                                    try {
+                                        port = Integer.parseInt(portText);
+                                    } catch (Exception ignored) {
+                                    }
+                                    promptNetworkCredentials(kind, host,
+                                            port, lastUser, "/");
+                                });
+                    }
+                });
+    }
+
+    private void promptNetworkCredentials(String kind, String host,
+                                          int port, String lastUser,
+                                          String startPath) {
+        inputDialog(kind + " username", null, "Username", lastUser,
+                "Continue", user -> passwordDialog(kind + " password",
+                        null, pass -> {
+                            prefs.edit()
+                                    .putString("netHost" + kind, host)
+                                    .putString("netUser" + kind, user)
+                                    .apply();
+                            showNetworkScreen(kind, host, port, user, pass,
+                                    startPath);
+                        }));
+    }
+
+    private void showNetworkScreen(String kind, String host, int port,
+                                   String user, String pass, String path) {
+        LinearLayout content = overlayScreen(kind + " - " + host, path);
+        TextView note = overlayNote(content, "Connecting...");
+        ui.pulse(note);
+        io.execute(() -> {
+            List<NetworkClients.Entry> entries;
+            String error = null;
+            try {
+                if (kind.equals("FTP")) {
+                    entries = NetworkClients.ftpList(host, port, user,
+                            pass, path);
+                } else if (kind.equals("SFTP")) {
+                    entries = NetworkClients.sftpList(host, port, user,
+                            pass, path);
+                } else {
+                    entries = NetworkClients.webdavList(path, user, pass);
+                }
+            } catch (Exception e) {
+                entries = new ArrayList<>();
+                error = e.getMessage();
+            }
+            List<NetworkClients.Entry> finalEntries = entries;
+            String finalError = error;
+            uiHandler.post(() -> {
+                content.removeView(note);
+                if (finalError != null) {
+                    overlayNote(content, "Connection failed: "
+                            + finalError);
+                    content.addView(ui.flatRow(R.drawable.ic_refresh,
+                            "Retry", null, null, ui.accent,
+                            () -> showNetworkScreen(kind, host, port,
+                                    user, pass, path)));
+                    return;
+                }
+                overlayNote(content, finalEntries.size()
+                        + " items  -  tap file to download, hold for tools");
+                if (!kind.equals("WebDAV")) {
+                    content.addView(ui.flatRow(R.drawable.ic_download,
+                            "Upload from current folder",
+                            currentDir().getAbsolutePath(), null, ui.accent,
+                            () -> showNetworkUploadSheet(kind, host, port,
+                                    user, pass, path)));
+                }
+                for (NetworkClients.Entry entry : finalEntries) {
+                    final NetworkClients.Entry item = entry;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(ui.dp(18), ui.dp(11), ui.dp(18),
+                            ui.dp(11));
+                    row.setBackground(ui.ripple());
+                    row.setClickable(true);
+                    row.addView(ui.icon(item.dir
+                                    ? R.drawable.ic_folder
+                                    : R.drawable.ic_file, 24,
+                            item.dir ? 0xFFF2A93B : ui.accent));
+                    LinearLayout texts = new LinearLayout(this);
+                    texts.setOrientation(LinearLayout.VERTICAL);
+                    texts.setPadding(ui.dp(16), 0, 0, 0);
+                    TextView name = ui.text(item.name, 15, ui.text,
+                            false);
+                    name.setSingleLine(true);
+                    name.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
+                    texts.addView(name);
+                    TextView sub = ui.text(item.dir ? item.path
+                            : FileOps.formatSize(item.size) + "  -  "
+                                    + item.path, 12, ui.muted, false);
+                    sub.setSingleLine(true);
+                    sub.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
+                    texts.addView(sub);
+                    row.addView(texts);
+                    row.setOnClickListener(v -> {
+                        if (item.dir) {
+                            pushOverlay(() -> showNetworkScreen(kind,
+                                    host, port, user, pass, path));
+                            showNetworkScreen(kind, host, port, user,
+                                    pass, item.path);
+                        } else {
+                            downloadNetworkFile(kind, host, port, user,
+                                    pass, item);
+                        }
+                    });
+                    row.setOnLongClickListener(v -> {
+                        if (haptics) ui.haptic(v);
+                        Ui.Sheet sheet = ui.floatingTools(this, item.name,
+                                item.path);
+                        if (!item.dir) {
+                            ui.sheetRow(sheet, R.drawable.ic_download,
+                                    "Download here",
+                                    currentDir().getAbsolutePath(),
+                                    () -> downloadNetworkFile(kind, host,
+                                            port, user, pass, item));
+                        }
+                        ui.sheetRow(sheet, R.drawable.ic_copy_path,
+                                "Copy path", null,
+                                () -> copyToClipboard(item.path));
+                        sheet.dialog.show();
+                        return true;
+                    });
+                    ui.pressable(row);
+                    content.addView(row);
+                }
+                stagger(content);
+            });
+        });
+    }
+
+    private void downloadNetworkFile(String kind, String host, int port,
+                                     String user, String pass,
+                                     NetworkClients.Entry item) {
+        File dest = ZipTools.uniqueFile(new File(currentDir(), item.name));
+        runWithProgress("Downloading " + item.name + "...", () -> {
+            if (kind.equals("FTP")) {
+                NetworkClients.ftpDownload(host, port, user, pass,
+                        item.path, dest);
+            } else if (kind.equals("SFTP")) {
+                NetworkClients.sftpDownload(host, port, user, pass,
+                        item.path, dest);
+            } else {
+                NetworkClients.webdavDownload(item.path, user, pass, dest);
+            }
+            return "Downloaded " + dest.getName() + " ("
+                    + FileOps.formatSize(dest.length()) + ")";
+        });
+    }
+
+    private void showNetworkUploadSheet(String kind, String host, int port,
+                                        String user, String pass,
+                                        String remoteDir) {
+        Ui.Sheet sheet = ui.floatingTools(this, "Upload to " + kind,
+                remoteDir);
+        File[] files = currentDir().listFiles();
+        if (files != null) {
+            Arrays.sort(files, Comparator.comparing(
+                    f -> f.getName().toLowerCase(Locale.ROOT)));
+            for (File f : files) {
+                if (!f.isFile()) continue;
+                final File file = f;
+                ui.sheetRow(sheet, R.drawable.ic_file, file.getName(),
+                        FileOps.formatSize(file.length()),
+                        () -> runWithProgress("Uploading...", () -> {
+                            if (kind.equals("FTP")) {
+                                NetworkClients.ftpUpload(host, port, user,
+                                        pass, remoteDir, file);
+                            } else {
+                                NetworkClients.sftpUpload(host, port, user,
+                                        pass, remoteDir, file);
+                            }
+                            return "Uploaded " + file.getName();
+                        }));
+            }
+        }
+        sheet.dialog.show();
+    }
+
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.2.0");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.3.0");
         String theme = prefs.getString("theme", "system");
-        content.addView(ui.sectionHeader("INTERFACE"));
+
+        content.addView(ui.sectionHeader("GENERAL"));
         content.addView(ui.flatRow(R.drawable.ic_theme, "Theme",
                 "Same layout in light and dark", theme, ui.accent, () -> {
-                    Ui.Sheet sheet = ui.bottomSheet(this, "Theme", null);
+                    Ui.Sheet sheet = ui.floatingTools(this, "Theme", null);
                     for (String option : new String[]{"system", "light",
                             "dark"}) {
                         sheet.content.addView(ui.flatRow(
@@ -3441,13 +5633,42 @@ public class MainActivity extends Activity {
                     sheet.dialog.show();
                 }));
         content.addView(ui.flatRow(R.drawable.ic_animation, "Animations",
-                "Drawer, sheets, lists, transitions",
+                "Drawer, panels, lists, transitions",
                 ui.animations ? "On" : "Off", ui.accent, () -> {
                     boolean next = !ui.animations;
                     prefs.edit().putBoolean("animations", next).apply();
                     ui.animations = next;
                     showSettingsScreen();
                 }));
+        content.addView(ui.flatRow(R.drawable.ic_check, "Haptics",
+                "Vibrate on hold", haptics ? "On" : "Off", ui.accent,
+                () -> {
+                    haptics = !haptics;
+                    prefs.edit().putBoolean("haptics", haptics).apply();
+                    showSettingsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_home, "Start folder",
+                prefs.getString("startFolder",
+                        Environment.getExternalStorageDirectory()
+                                .getAbsolutePath()),
+                null, ui.accent, () -> inputDialog("Start folder", null,
+                        "/storage/emulated/0",
+                        prefs.getString("startFolder",
+                                Environment.getExternalStorageDirectory()
+                                        .getAbsolutePath()),
+                        "Save", value -> {
+                            File dir = new File(value);
+                            if (dir.isDirectory()) {
+                                prefs.edit().putString("startFolder",
+                                        dir.getAbsolutePath()).apply();
+                                toast("Start folder saved");
+                                showSettingsScreen();
+                            } else {
+                                toast("Folder not found");
+                            }
+                        })));
+
+        content.addView(ui.sectionHeader("INTERFACE"));
         content.addView(ui.flatRow(R.drawable.ic_thumbnail, "Thumbnails",
                 "Image, video and APK icons",
                 thumbnails ? "On" : "Off", ui.accent, () -> {
@@ -3460,6 +5681,14 @@ public class MainActivity extends Activity {
         content.addView(ui.flatRow(R.drawable.ic_grid, "Default view",
                 null, new String[]{"Detailed", "Compact", "Grid"}[viewMode],
                 ui.accent, this::showViewSortSheet));
+        content.addView(ui.flatRow(R.drawable.ic_dual, "Dual pane",
+                "Two folders side by side", dualPane ? "On" : "Off",
+                ui.accent, () -> {
+                    setDualPane(!dualPane);
+                    showSettingsScreen();
+                }));
+
+        content.addView(ui.sectionHeader("FILE LIST"));
         content.addView(ui.flatRow(R.drawable.ic_sort, "Default sort",
                 null, new String[]{"Name", "Size", "Date", "Type"}[sortMode]
                         + (sortDesc ? " desc" : ""), ui.accent,
@@ -3467,13 +5696,33 @@ public class MainActivity extends Activity {
         content.addView(ui.flatRow(R.drawable.ic_eye, "Hidden files",
                 null, showHidden ? "Shown" : "Hidden", ui.accent, () -> {
                     showHidden = !showHidden;
-                    prefs.edit().putBoolean("showHidden", showHidden).apply();
+                    prefs.edit().putBoolean("showHidden", showHidden)
+                            .apply();
                     showSettingsScreen();
                 }));
-        content.addView(ui.flatRow(R.drawable.ic_dual, "Dual pane",
-                "Two folders side by side", dualPane ? "On" : "Off",
+        content.addView(ui.flatRow(R.drawable.ic_file, "Show extensions",
+                "main.py or main", showExtensions ? "On" : "Off",
                 ui.accent, () -> {
-                    setDualPane(!dualPane);
+                    showExtensions = !showExtensions;
+                    prefs.edit().putBoolean("showExtensions",
+                            showExtensions).apply();
+                    active().adapter.notifyDataSetChanged();
+                    showSettingsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_folder, "Folder sizes",
+                "Recursive size in list (slower)",
+                folderSizes ? "On" : "Off", ui.accent, () -> {
+                    folderSizes = !folderSizes;
+                    prefs.edit().putBoolean("folderSizes", folderSizes)
+                            .apply();
+                    showSettingsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_trash, "Confirm delete",
+                "Ask before moving to trash",
+                confirmDelete ? "On" : "Off", ui.accent, () -> {
+                    confirmDelete = !confirmDelete;
+                    prefs.edit().putBoolean("confirmDelete", confirmDelete)
+                            .apply();
                     showSettingsScreen();
                 }));
 
@@ -3493,18 +5742,193 @@ public class MainActivity extends Activity {
                             .apply();
                     showSettingsScreen();
                 }));
+        boolean editorLines = prefs.getBoolean("editorLineNumbers", true);
+        content.addView(ui.flatRow(R.drawable.ic_list,
+                "Editor line numbers", null, editorLines ? "On" : "Off",
+                ui.accent, () -> {
+                    prefs.edit().putBoolean("editorLineNumbers",
+                            !editorLines).apply();
+                    showSettingsScreen();
+                }));
+        boolean editorHighlight = prefs.getBoolean("editorHighlight",
+                true);
+        content.addView(ui.flatRow(R.drawable.ic_code,
+                "Syntax highlighting", null,
+                editorHighlight ? "On" : "Off", ui.accent, () -> {
+                    prefs.edit().putBoolean("editorHighlight",
+                            !editorHighlight).apply();
+                    showSettingsScreen();
+                }));
 
-        content.addView(ui.sectionHeader("STORAGE AND PRIVACY"));
+        content.addView(ui.sectionHeader("ARCHIVES"));
+        String archiveFormat = prefs.getString("archiveFormat", "zip");
+        content.addView(ui.flatRow(R.drawable.ic_archive,
+                "Default archive format", null,
+                archiveFormat.toUpperCase(Locale.ROOT), ui.accent, () -> {
+                    Ui.Sheet sheet = ui.floatingTools(this,
+                            "Default archive format", null);
+                    for (String format : new String[]{"zip", "tar.gz",
+                            "tar.bz2", "tar.xz", "7z", "tar"}) {
+                        sheet.content.addView(ui.flatRow(
+                                R.drawable.ic_archive,
+                                format.toUpperCase(Locale.ROOT), null,
+                                archiveFormat.equals(format) ? "✓" : null,
+                                ui.accent, () -> {
+                                    sheet.dismiss();
+                                    prefs.edit().putString("archiveFormat",
+                                            format).apply();
+                                    showSettingsScreen();
+                                }));
+                    }
+                    sheet.dialog.show();
+                }));
+        int compression = prefs.getInt("compressionLevel", 6);
+        content.addView(ui.flatRow(R.drawable.ic_compress,
+                "Compression level", "1 fast - 9 smallest",
+                String.valueOf(compression), ui.accent, () -> {
+                    int next = compression >= 9 ? 1 : compression + 1;
+                    prefs.edit().putInt("compressionLevel", next).apply();
+                    showSettingsScreen();
+                }));
+
+        content.addView(ui.sectionHeader("STORAGE"));
         content.addView(ui.flatRow(R.drawable.ic_storage,
                 "All-files access",
                 hasStorageAccess() ? "Granted" : "Not granted", null,
                 ui.accent, this::requestStorageAccess));
-        content.addView(ui.flatRow(R.drawable.ic_trash_bin, "Trash",
+        content.addView(ui.flatRow(R.drawable.ic_sd, "External storage",
+                "SD, USB, SAF volumes", null, ui.accent, () -> {
+                    pushOverlay(this::showSettingsScreen);
+                    showExternalStorage();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_plus, "Add storage",
+                "External, Android/data, obb, FTP, SFTP, WebDAV", null,
+                ui.accent, this::showAddStorage));
+        int trashDays = prefs.getInt("trashAutoCleanDays", 30);
+        content.addView(ui.flatRow(R.drawable.ic_trash_bin,
+                "Trash auto-clean",
+                trashDays <= 0 ? "Never" : "After " + trashDays + " days",
+                FileOps.trashItems().size() + " in trash", ui.accent,
+                () -> {
+                    int[] options = {0, 7, 14, 30, 60, 90};
+                    int next = options[0];
+                    for (int i = 0; i < options.length; i++) {
+                        if (options[i] == trashDays
+                                && i + 1 < options.length) {
+                            next = options[i + 1];
+                        }
+                    }
+                    prefs.edit().putInt("trashAutoCleanDays", next)
+                            .apply();
+                    autoCleanTrash();
+                    showSettingsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_trash_bin, "Open trash",
                 FileOps.trashItems().size() + " items", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showTrashScreen();
                 }));
+
+        content.addView(ui.sectionHeader("ROOT"));
+        boolean rootMode = prefs.getBoolean("rootMode", true);
+        content.addView(ui.flatRow(R.drawable.ic_root, "Root mode",
+                "Allow su detection and root browsing",
+                rootMode ? "On" : "Off", ui.accent, () -> {
+                    prefs.edit().putBoolean("rootMode", !rootMode).apply();
+                    showSettingsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_root, "Root status",
+                prefs.getBoolean("rootGranted", false)
+                        ? "Root granted" : "Not granted / unchecked",
+                null, ui.accent, () -> {
+                    if (!prefs.getBoolean("rootMode", true)) {
+                        toast("Root mode is off");
+                        return;
+                    }
+                    pushOverlay(this::showSettingsScreen);
+                    showRootScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_terminal, "Root terminal",
+                "su shell", null, ui.accent,
+                () -> openTerminal(currentDir(), true, false)));
+
+        content.addView(ui.sectionHeader("NETWORK"));
+        int ftpPort = prefs.getInt("ftpPort", 2121);
+        content.addView(ui.flatRow(R.drawable.ic_server, "FTP server port",
+                Servers.ftpInfo(), String.valueOf(ftpPort), ui.accent,
+                () -> inputDialog("FTP server port", null, "2121",
+                        String.valueOf(ftpPort), "Save", value -> {
+                            try {
+                                int port = Integer.parseInt(value);
+                                if (port < 1024 || port > 65535) {
+                                    toast("Use 1024-65535");
+                                    return;
+                                }
+                                prefs.edit().putInt("ftpPort", port)
+                                        .apply();
+                                showSettingsScreen();
+                            } catch (Exception e) {
+                                toast("Invalid port");
+                            }
+                        })));
+        content.addView(ui.flatRow(R.drawable.ic_key, "FTP credentials",
+                prefs.getString("ftpUser", "pakra") + " / password set",
+                null, ui.accent,
+                () -> inputDialog("FTP username", null, "pakra",
+                        prefs.getString("ftpUser", "pakra"), "Continue",
+                        user -> passwordDialog("FTP password", null,
+                                pass -> {
+                                    prefs.edit()
+                                            .putString("ftpUser", user)
+                                            .putString("ftpPass", pass)
+                                            .apply();
+                                    toast("FTP credentials saved");
+                                    showSettingsScreen();
+                                }))));
+        int httpPort = prefs.getInt("httpPort", 8080);
+        content.addView(ui.flatRow(R.drawable.ic_cloud,
+                "Wi-Fi transfer port", Servers.httpInfo(),
+                String.valueOf(httpPort), ui.accent,
+                () -> inputDialog("Wi-Fi transfer port", null, "8080",
+                        String.valueOf(httpPort), "Save", value -> {
+                            try {
+                                int port = Integer.parseInt(value);
+                                if (port < 1024 || port > 65535) {
+                                    toast("Use 1024-65535");
+                                    return;
+                                }
+                                prefs.edit().putInt("httpPort", port)
+                                        .apply();
+                                showSettingsScreen();
+                            } catch (Exception e) {
+                                toast("Invalid port");
+                            }
+                        })));
+        content.addView(ui.flatRow(R.drawable.ic_server, "Servers",
+                "Start or stop FTP and Wi-Fi transfer", null, ui.accent,
+                () -> {
+                    pushOverlay(this::showSettingsScreen);
+                    showServersScreen();
+                }));
+
+        content.addView(ui.sectionHeader("SECURITY"));
+        boolean vaultLock = prefs.getBoolean("vaultLock", false);
+        content.addView(ui.flatRow(R.drawable.ic_lock, "Vault lock",
+                "Require device lock before opening Vault",
+                vaultLock ? "On" : "Off", ui.accent, () -> {
+                    prefs.edit().putBoolean("vaultLock", !vaultLock)
+                            .apply();
+                    showSettingsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_lock, "Open vault",
+                "AES-256-GCM encrypt and decrypt", null, ui.accent,
+                this::showVaultScreen));
+        content.addView(ui.flatRow(R.drawable.ic_key, "Signing keystore",
+                "Generate a new RSA keystore in Download/Pakra", null,
+                ui.accent, this::promptGenerateKeystore));
+
+        content.addView(ui.sectionHeader("MAINTENANCE"));
         content.addView(ui.flatRow(R.drawable.ic_clean,
                 "Clear thumbnail cache", null, null, ui.accent, () -> {
                     Thumbs.clearCache();
@@ -3515,11 +5939,1824 @@ public class MainActivity extends Activity {
                     FileOps.clearRecent(this);
                     toast("Cleared");
                 }));
+        content.addView(ui.flatRow(R.drawable.ic_clean, "Clear app cache",
+                FileOps.formatSize(FileOps.sizeRecursive(getCacheDir())),
+                null, ui.accent, () -> runWithProgress(
+                        "Clearing cache...", () -> {
+                            File[] files = getCacheDir().listFiles();
+                            if (files != null) {
+                                for (File f : files) {
+                                    FileOps.deleteRecursive(f);
+                                }
+                            }
+                            uiHandler.post(this::showSettingsScreen);
+                            return "Cache cleared";
+                        })));
+        content.addView(ui.flatRow(R.drawable.ic_refresh,
+                "Reset all settings", "Preferences back to defaults",
+                null, ui.danger,
+                () -> confirmDialog("Reset settings?",
+                        "Theme, view, sort, servers and all Pakra "
+                                + "preferences return to defaults. Files "
+                                + "and trash stay untouched.",
+                        "Reset", () -> {
+                            prefs.edit().clear().apply();
+                            toast("Settings reset");
+                            recreate();
+                        })));
+
+        content.addView(ui.sectionHeader("PLATFORM+"));
+        content.addView(ui.flatRow(R.drawable.ic_eye,
+                "Hide extra toolbox",
+                "Hide the 12 extra tools in Tools and drawer",
+                prefs.getBoolean("hideTools", false) ? "On" : "Off",
+                ui.accent, () -> {
+                    boolean next = !prefs.getBoolean("hideTools", false);
+                    prefs.edit().putBoolean("hideTools", next).apply();
+                    showSettingsScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_refresh, "Check updates",
+                "Latest Pakra release on GitHub", null, ui.accent,
+                () -> {
+                    pushOverlay(this::showSettingsScreen);
+                    showUpdaterScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_save, "Export settings",
+                "Save to Download/Pakra/pakra-settings.json", null,
+                ui.accent, this::exportSettingsAction));
+        content.addView(ui.flatRow(R.drawable.ic_folder_open,
+                "Import settings", "Pick a pakra-settings.json file",
+                null, ui.accent, this::importSettingsAction));
+        content.addView(ui.flatRow(R.drawable.ic_root, "Shizuku status",
+                "Privileged shell and Android/data access", null,
+                ui.accent, () -> {
+                    pushOverlay(this::showSettingsScreen);
+                    showShizukuScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_server, "SMB client",
+                "Windows and Samba shares (SMB2/SMB3)", null,
+                ui.accent, this::promptSmb));
+        content.addView(ui.flatRow(R.drawable.ic_archive,
+                "Archive support", "Formats Pakra can open and create",
+                null, ui.accent, () -> showReportText("Archive support",
+                        MiscAdvanced.archiveSupportNote())));
+        content.addView(ui.flatRow(R.drawable.ic_star, "Plugins",
+                PluginApi.discover(this).size() + " plugin(s) installed",
+                null, ui.accent, () -> {
+                    pushOverlay(this::showSettingsScreen);
+                    showPluginsScreen();
+                }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.2.0 - powered by J4K iTeach, Inc.", null, ui.accent,
-                this::showAbout));
+                "V0.3.0 - powered by J4K iTeach, Inc.", null, ui.accent,
+                () -> {
+                    pushOverlay(this::showSettingsScreen);
+                    showAboutScreen();
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_phone, "Device info",
+                Build.MANUFACTURER + " " + Build.MODEL, null, ui.accent,
+                () -> {
+                    pushOverlay(this::showSettingsScreen);
+                    showDeviceInfoScreen();
+                }));
         stagger(content);
+    }
+
+
+    // ---- V0.3 platform integration: reports, pickers, routing -------------------
+
+    private interface TextWork {
+        String run() throws Exception;
+    }
+
+    private interface TwoInput {
+        void accept(String first, String second);
+    }
+
+    private String extOf(File file) {
+        return LanguageIcons.extension(file.getName())
+                .toLowerCase(Locale.ROOT);
+    }
+
+    private boolean isApkFile(File file) {
+        String ext = extOf(file);
+        return ext.equals("apk") || ext.equals("aab") || ext.equals("apks")
+                || ext.equals("xapk") || ext.equals("apkm");
+    }
+
+    private boolean isBinaryFile(File file) {
+        String ext = extOf(file);
+        return ext.equals("exe") || ext.equals("dll") || ext.equals("sys")
+                || ext.equals("ocx") || ext.equals("so")
+                || ext.equals("elf");
+    }
+
+    private boolean isAudioFile(File file) {
+        String ext = extOf(file);
+        return ext.equals("mp3") || ext.equals("wav") || ext.equals("flac")
+                || ext.equals("ogg") || ext.equals("m4a")
+                || ext.equals("aac") || ext.equals("opus")
+                || ext.equals("wma") || ext.equals("mid")
+                || ext.equals("midi") || ext.equals("amr");
+    }
+
+    private boolean isVideoFile(File file) {
+        String ext = extOf(file);
+        return ext.equals("mp4") || ext.equals("mkv") || ext.equals("avi")
+                || ext.equals("mov") || ext.equals("webm")
+                || ext.equals("3gp") || ext.equals("flv")
+                || ext.equals("wmv") || ext.equals("m4v");
+    }
+
+    private boolean isOfficeFile(File file) {
+        String ext = extOf(file);
+        return ext.equals("docx") || ext.equals("xlsx")
+                || ext.equals("pptx") || ext.equals("epub");
+    }
+
+    private File pakraDownloadDir() {
+        File dir = new File(Environment.getExternalStorageDirectory(),
+                "Download/Pakra");
+        dir.mkdirs();
+        return dir;
+    }
+
+    /** Run a text-producing task in background, show via ReportActivity
+     *  through a cache file so large reports never hit intent limits. */
+    private void showReport(String title, TextWork work) {
+        io.execute(() -> {
+            String body;
+            try {
+                body = work.run();
+                if (body == null) body = "(empty report)";
+            } catch (Exception e) {
+                body = "Failed: " + e.getMessage();
+            }
+            String finalBody = body;
+            uiHandler.post(() -> showReportText(title, finalBody));
+        });
+        toast("Preparing report...");
+    }
+
+    private void showReportText(String title, String body) {
+        io.execute(() -> {
+            try {
+                File cache = new File(getCacheDir(),
+                        "report_" + System.currentTimeMillis() + ".txt");
+                Files.write(cache.toPath(),
+                        body.getBytes(StandardCharsets.UTF_8));
+                uiHandler.post(() -> {
+                    Intent intent = new Intent(this, ReportActivity.class);
+                    intent.putExtra(ReportActivity.EXTRA_TITLE, title);
+                    intent.putExtra(ReportActivity.EXTRA_FILE,
+                            cache.getAbsolutePath());
+                    startActivity(intent);
+                    overridePendingTransition(R.anim.screen_enter,
+                            R.anim.screen_exit);
+                });
+            } catch (Exception e) {
+                uiHandler.post(() -> infoDialog(title, body));
+            }
+        });
+    }
+
+    /** Pick any file; a cache copy is handed to the action. */
+    private void pickFile(java.util.function.Consumer<File> action) {
+        pendingFilePick = action;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_PICK_FILE);
+        } catch (Exception e) {
+            pendingFilePick = null;
+            toast("No file picker available");
+        }
+    }
+
+    private void promptTwo(String title, String message, String hint1,
+                           String value1, String hint2, String value2,
+                           String actionLabel, TwoInput action) {
+        LinearLayout content = dialogContent(title, message);
+        EditText first = plainInput(hint1, value1);
+        EditText second = plainInput(hint2, value2);
+        content.addView(first);
+        content.addView(ui.divider());
+        content.addView(second);
+        content.addView(ui.divider());
+        Dialog dialog = ui.centerDialog(this, content);
+        addDialogActions(content, dialog,
+                new String[]{"Cancel", actionLabel},
+                new Runnable[]{null, () -> action.accept(
+                        first.getText().toString().trim(),
+                        second.getText().toString().trim())});
+        dialog.show();
+        first.requestFocus();
+    }
+
+    private void openAnalyzer(File file) {
+        Intent intent = new Intent(this, AnalyzerActivity.class);
+        intent.putExtra(AnalyzerActivity.EXTRA_PATH,
+                file.getAbsolutePath());
+        startActivity(intent);
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private void openMedia(File file) {
+        Intent intent = new Intent(this, MediaPlayerActivity.class);
+        intent.putExtra(MediaPlayerActivity.EXTRA_PATH,
+                file.getAbsolutePath());
+        if (file.getParentFile() != null) {
+            intent.putExtra(MediaPlayerActivity.EXTRA_PLAYLIST_DIR,
+                    file.getParentFile().getAbsolutePath());
+        }
+        startActivity(intent);
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private void openSvg(File file) {
+        Intent intent = new Intent(this, SvgActivity.class);
+        intent.putExtra(SvgActivity.EXTRA_PATH, file.getAbsolutePath());
+        startActivity(intent);
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private void openExtraTool(String mode) {
+        Intent intent = new Intent(this, ExtraToolsActivity.class);
+        intent.putExtra(ExtraToolsActivity.EXTRA_TOOL, mode);
+        startActivity(intent);
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private void openOffice(File file) {
+        String ext = extOf(file);
+        showReport(file.getName(), () -> {
+            if (ext.equals("docx")) return OfficeEpub.docxText(file);
+            if (ext.equals("xlsx")) return OfficeEpub.xlsxText(file);
+            if (ext.equals("pptx")) return OfficeEpub.pptxText(file);
+            if (ext.equals("epub")) {
+                OfficeEpub.EpubBook book = OfficeEpub.epub(file);
+                StringBuilder sb = new StringBuilder();
+                sb.append(book.title).append('\n');
+                if (!book.author.isEmpty()) {
+                    sb.append("by ").append(book.author).append('\n');
+                }
+                sb.append(book.chapters.size()).append(" chapter(s)\n");
+                for (String[] chapter : book.chapters) {
+                    sb.append("\n\n== ").append(chapter[0])
+                            .append(" ==\n\n").append(chapter[1]);
+                }
+                return sb.toString();
+            }
+            return "Unsupported document type: ." + ext
+                    + "\nPakra reads DOCX, XLSX, PPTX and EPUB.";
+        });
+    }
+
+    private void showApkToolsHint() {
+        LinearLayout content = overlayScreen("APK tools",
+                "Manifest, DEX, edit, compare, clone, re-sign");
+        overlayNote(content, "Tap any APK file to open the full APK "
+                + "tools panel, or pick one here. Hold an APK and tap "
+                + "APK tools for the same panel.");
+        content.addView(ui.flatRow(R.drawable.ic_apk, "Pick an APK",
+                "APK, AAB, APKS, XAPK or APKM", null, ui.accent,
+                () -> pickFile(this::showApkSheet)));
+        content.addView(ui.flatRow(R.drawable.ic_apps, "App manager",
+                "Extract an installed app's APK first", null, ui.accent,
+                this::showAppManagerScreen));
+        stagger(content);
+    }
+
+    private void showBundleHint() {
+        LinearLayout content = overlayScreen("Bundle / splits",
+                "AAB, APKS, XAPK and APKM");
+        overlayNote(content, "Tap a bundle file to inspect its splits, "
+                + "then use Merge splits in APK tools to combine them "
+                + "into one installable APK.");
+        content.addView(ui.flatRow(R.drawable.ic_archive, "Pick a bundle",
+                null, null, ui.accent,
+                () -> pickFile(this::showApkSheet)));
+        stagger(content);
+    }
+
+    private void showBinaryHint() {
+        LinearLayout content = overlayScreen("Binary analyzer",
+                "EXE, DLL, SYS, OCX, SO and ELF");
+        overlayNote(content, "Tap a binary file to analyze it. Hold it "
+                + "for Binary advanced tools: disassembly, packer "
+                + "detector, VirusTotal, PE resources and DLL tree.");
+        content.addView(ui.flatRow(R.drawable.ic_hex, "Pick a binary",
+                null, null, ui.accent,
+                () -> pickFile(this::openAnalyzer)));
+        stagger(content);
+    }
+
+    private void showBinaryAdvanced(final File file) {
+        Ui.Sheet sheet = ui.floatingTools(this, file.getName(),
+                "Binary advanced tools");
+        ui.sheetRow(sheet, R.drawable.ic_hex, "Analyze binary",
+                "Headers, sections, imports, strings",
+                () -> openAnalyzer(file));
+        ui.sheetRow(sheet, R.drawable.ic_code, "Disassembly (lite)",
+                "x86/x64/ARM listing from an offset",
+                () -> inputDialog("Disassemble",
+                        "File offset in bytes (decimal or 0x hex)",
+                        "0", "0", "Disassemble", value -> {
+                            long offset = 0;
+                            try {
+                                offset = value.startsWith("0x")
+                                        || value.startsWith("0X")
+                                        ? Long.parseLong(
+                                                value.substring(2), 16)
+                                        : Long.parseLong(value);
+                            } catch (Exception ignored) {
+                            }
+                            final long at = offset;
+                            showReport("Disassembly - " + file.getName(),
+                                    () -> BinaryAdvanced
+                                            .disassembleLite(file, at,
+                                                    400));
+                        }));
+        ui.sheetRow(sheet, R.drawable.ic_search, "Packer detector",
+                "UPX and other packer signatures",
+                () -> showReport("Packer - " + file.getName(),
+                        () -> BinaryAdvanced.packerDetector(file)));
+        ui.sheetRow(sheet, R.drawable.ic_cloud, "VirusTotal lookup",
+                "Open this file's hash on VirusTotal",
+                () -> io.execute(() -> {
+                    String url = BinaryAdvanced.virusTotalUrl(file);
+                    uiHandler.post(() -> {
+                        if (url == null || url.isEmpty()) {
+                            toast("Could not hash this file");
+                        } else {
+                            openUrl(url);
+                        }
+                    });
+                }));
+        ui.sheetRow(sheet, R.drawable.ic_extract, "Extract PE resources",
+                "Icons, dialogs and version info to Download/Pakra",
+                () -> runWithProgress("Extracting resources...", () -> {
+                    File dir = new File(pakraDownloadDir(),
+                            FileOps.stem(file.getName()) + "-resources");
+                    int count = BinaryAdvanced
+                            .extractPeResources(file, dir);
+                    return "Extracted " + count + " resource(s) to "
+                            + dir.getAbsolutePath();
+                }));
+        ui.sheetRow(sheet, R.drawable.ic_list, "DLL dependency tree",
+                "Imported DLLs resolved beside this file",
+                () -> showReport("DLL tree - " + file.getName(),
+                        () -> BinaryAdvanced.dllDependencyTree(file,
+                                file.getParentFile())));
+        ui.sheetRow(sheet, R.drawable.ic_checksum, "SHA-256 speed test",
+                null, () -> showReport("SHA-256 speed - " + file.getName(),
+                        () -> MiscAdvanced.sha256SpeedTest(file)));
+        sheet.dialog.show();
+    }
+
+    // ---- plugins -----------------------------------------------------------------
+
+    private void showPluginsForFile(final File file) {
+        io.execute(() -> {
+            List<PluginApi.Plugin> plugins = PluginApi.discover(this);
+            uiHandler.post(() -> {
+                Ui.Sheet sheet = ui.floatingTools(this,
+                        "Plugins for " + file.getName(),
+                        plugins.isEmpty()
+                                ? "No Pakra plugins installed"
+                                : plugins.size() + " plugin(s)");
+                if (plugins.isEmpty()) {
+                    ui.sheetRow(sheet, R.drawable.ic_info,
+                            "About plugins",
+                            "Apps declaring the Pakra plugin action "
+                                    + "appear here",
+                            this::showPluginsScreen);
+                }
+                for (PluginApi.Plugin plugin : plugins) {
+                    final PluginApi.Plugin item = plugin;
+                    ui.sheetRow(sheet, R.drawable.ic_star, item.label,
+                            item.description.isEmpty()
+                                    ? item.packageName
+                                    : item.description,
+                            () -> {
+                                try {
+                                    startActivity(PluginApi
+                                            .buildInvokeIntent(item, file,
+                                                    null));
+                                } catch (Exception e) {
+                                    toast("Plugin failed: "
+                                            + e.getMessage());
+                                }
+                            });
+                }
+                sheet.dialog.show();
+            });
+        });
+    }
+
+    private void showPluginsScreen() {
+        LinearLayout content = overlayScreen("Plugins",
+                "Pakra plugin API v" + PluginApi.API_VERSION);
+        overlayNote(content, "Plugins are other apps that declare the "
+                + "Pakra plugin action. Hold any file and tap Plugins "
+                + "for this file to send it to a plugin.");
+        io.execute(() -> {
+            List<PluginApi.Plugin> plugins = PluginApi.discover(this);
+            uiHandler.post(() -> {
+                if (plugins.isEmpty()) {
+                    overlayNote(content,
+                            "No Pakra plugins are installed yet.");
+                }
+                for (PluginApi.Plugin plugin : plugins) {
+                    content.addView(ui.flatRow(R.drawable.ic_star,
+                            plugin.label,
+                            plugin.packageName + "  -  API "
+                                    + plugin.apiVersion
+                                    + (plugin.description.isEmpty() ? ""
+                                            : "  -  " + plugin.description),
+                            null, ui.accent, () -> pickFile(file -> {
+                                try {
+                                    startActivity(PluginApi
+                                            .buildInvokeIntent(plugin,
+                                                    file, null));
+                                } catch (Exception e) {
+                                    toast("Plugin failed: "
+                                            + e.getMessage());
+                                }
+                            })));
+                }
+                stagger(content);
+            });
+        });
+    }
+
+    // ---- transfer queue ------------------------------------------------------------
+
+    private void showQueuePolicy(final List<File> sources,
+                                 final boolean move, final File destDir) {
+        if (sources.isEmpty()) {
+            toast("Nothing to queue");
+            return;
+        }
+        Ui.Sheet sheet = ui.floatingTools(this,
+                (move ? "Queue move" : "Queue copy") + " ("
+                        + sources.size() + ")",
+                "To " + destDir.getAbsolutePath());
+        ui.sheetRow(sheet, R.drawable.ic_copy, "Keep both",
+                "Rename on name conflict", () -> enqueueQueue(sources,
+                        move, destDir,
+                        TransferQueue.ConflictPolicy.KEEP_BOTH));
+        ui.sheetRow(sheet, R.drawable.ic_refresh, "Overwrite",
+                "Replace existing files", () -> enqueueQueue(sources,
+                        move, destDir,
+                        TransferQueue.ConflictPolicy.OVERWRITE));
+        ui.sheetRow(sheet, R.drawable.ic_close, "Skip existing",
+                "Leave existing files untouched",
+                () -> enqueueQueue(sources, move, destDir,
+                        TransferQueue.ConflictPolicy.SKIP));
+        ui.sheetRow(sheet, R.drawable.ic_list, "Open transfer queue",
+                null, this::showTransferQueueScreen);
+        sheet.dialog.show();
+    }
+
+    private void enqueueQueue(List<File> sources, boolean move,
+                              File destDir,
+                              TransferQueue.ConflictPolicy policy) {
+        long id = move
+                ? TransferQueue.enqueueMove(sources, destDir, policy)
+                : TransferQueue.enqueueCopy(sources, destDir, policy);
+        clipboard.clear();
+        selected.clear();
+        updateBottomBar();
+        updateSummary();
+        toast("Queued job #" + id + " - see Transfer queue");
+    }
+
+    private void showTransferQueueScreen() {
+        LinearLayout content = overlayScreen("Transfer queue",
+                "Background copy and move jobs");
+        final int token = screenToken;
+        List<TransferQueue.Job> jobs = TransferQueue.jobs();
+        if (jobs.isEmpty()) {
+            overlayNote(content, "No jobs yet. Select files, then Queue "
+                    + "copy or Queue move, or hold a file and queue it "
+                    + "into the current folder.");
+        }
+        content.addView(ui.flatRow(R.drawable.ic_refresh, "Refresh",
+                null, null, ui.accent, this::showTransferQueueScreen));
+        if (!jobs.isEmpty()) {
+            content.addView(ui.flatRow(R.drawable.ic_clean,
+                    "Clear finished", null, null, ui.accent, () -> {
+                        TransferQueue.clearFinished();
+                        showTransferQueueScreen();
+                    }));
+        }
+        for (TransferQueue.Job job : jobs) {
+            final TransferQueue.Job item = job;
+            String detail = item.status.name() + "  -  " + item.percent()
+                    + "%  -  " + FileOps.formatSize(item.bytesDone)
+                    + " / " + FileOps.formatSize(item.totalBytes)
+                    + "  -  to " + item.destDir.getName()
+                    + (item.currentFile == null ? ""
+                            : "  -  " + new File(item.currentFile)
+                                    .getName())
+                    + (item.error == null ? "" : "  -  " + item.error);
+            content.addView(ui.flatRow(
+                    item.move ? R.drawable.ic_move : R.drawable.ic_copy,
+                    item.title(), detail, item.percent() + "%",
+                    ui.accent, () -> {
+                        Ui.Sheet sheet = ui.floatingTools(this,
+                                item.title(), detail);
+                        if (item.status
+                                == TransferQueue.Status.RUNNING
+                                || item.status
+                                        == TransferQueue.Status.QUEUED) {
+                            ui.sheetRow(sheet, R.drawable.ic_pause,
+                                    "Pause", null, () -> {
+                                        TransferQueue.pause(item.id);
+                                        showTransferQueueScreen();
+                                    });
+                        }
+                        if (item.status
+                                == TransferQueue.Status.PAUSED) {
+                            ui.sheetRow(sheet, R.drawable.ic_play,
+                                    "Resume", null, () -> {
+                                        TransferQueue.resume(item.id);
+                                        showTransferQueueScreen();
+                                    });
+                        }
+                        if (!item.isTerminal()) {
+                            ui.sheetRowTinted(sheet, R.drawable.ic_close,
+                                    "Cancel job", null, ui.danger, () -> {
+                                        TransferQueue.cancel(item.id);
+                                        showTransferQueueScreen();
+                                    });
+                        }
+                        ui.sheetRow(sheet, R.drawable.ic_folder_open,
+                                "Open destination",
+                                item.destDir.getAbsolutePath(),
+                                () -> goTo(item.destDir));
+                        sheet.dialog.show();
+                    }));
+            content.addView(ui.animatedBar(item.percent() / 100f,
+                    ui.accent, 5));
+        }
+        stagger(content);
+        if (TransferQueue.isBusy()) {
+            uiHandler.postDelayed(() -> {
+                if (token == screenToken
+                        && overlayHolder.getVisibility() == View.VISIBLE) {
+                    showTransferQueueScreen();
+                }
+            }, 1500);
+        }
+    }
+
+    // ---- SMB client ------------------------------------------------------------------
+
+    private void promptSmb() {
+        inputDialog("SMB client", "Windows / Samba server host or IP",
+                "192.168.1.10", prefs.getString("smbHost", ""),
+                "Continue", host -> {
+                    if (host.isEmpty()) return;
+                    inputDialog("SMB share", "Share name on " + host,
+                            "Shared", prefs.getString("smbShare", ""),
+                            "Continue", share -> {
+                                if (share.isEmpty()) return;
+                                inputDialog("SMB username",
+                                        "Leave empty for guest",
+                                        "Username",
+                                        prefs.getString("smbUser", ""),
+                                        "Continue", user ->
+                                                passwordDialog(
+                                                        "SMB password",
+                                                        null, pass -> {
+                                                            prefs.edit()
+                                                                    .putString("smbHost", host)
+                                                                    .putString("smbShare", share)
+                                                                    .putString("smbUser", user)
+                                                                    .apply();
+                                                            showSmbScreen(host,
+                                                                    share,
+                                                                    user,
+                                                                    pass,
+                                                                    "");
+                                                        }));
+                            });
+                });
+    }
+
+    private void showSmbScreen(String host, String share, String user,
+                               String pass, String path) {
+        LinearLayout content = overlayScreen("SMB - " + share,
+                host + (path.isEmpty() ? "" : "/" + path));
+        TextView note = overlayNote(content, "Connecting...");
+        ui.pulse(note);
+        io.execute(() -> {
+            List<String[]> entries;
+            String error = null;
+            try {
+                entries = SmbClient.list(host, share, path, user, pass);
+            } catch (Exception e) {
+                entries = new ArrayList<>();
+                error = e.getMessage();
+            }
+            List<String[]> finalEntries = entries;
+            String finalError = error;
+            uiHandler.post(() -> {
+                content.removeView(note);
+                if (finalError != null) {
+                    overlayNote(content, "SMB failed: " + finalError);
+                    content.addView(ui.flatRow(R.drawable.ic_refresh,
+                            "Retry", null, null, ui.accent,
+                            () -> showSmbScreen(host, share, user, pass,
+                                    path)));
+                    content.addView(ui.flatRow(R.drawable.ic_info,
+                            "SMB support notes", null, null, ui.accent,
+                            () -> showReportText("SMB support",
+                                    SmbClient.statusText())));
+                    return;
+                }
+                overlayNote(content, finalEntries.size()
+                        + " items  -  tap to open/download, hold for tools");
+                content.addView(ui.flatRow(R.drawable.ic_download,
+                        "Upload from current folder",
+                        currentDir().getAbsolutePath(), null, ui.accent,
+                        () -> showSmbUploadSheet(host, share, user, pass,
+                                path)));
+                content.addView(ui.flatRow(R.drawable.ic_new_folder,
+                        "New folder", null, null, ui.accent,
+                        () -> inputDialog("New SMB folder", null,
+                                "Folder name", "", "Create", name -> {
+                                    if (name.isEmpty()) return;
+                                    String target = path.isEmpty() ? name
+                                            : path + "/" + name;
+                                    runWithProgress("Creating...", () -> {
+                                        SmbClient.mkdir(host, share,
+                                                target, user, pass);
+                                        uiHandler.post(() ->
+                                                showSmbScreen(host, share,
+                                                        user, pass, path));
+                                        return "Created " + name;
+                                    });
+                                })));
+                if (!path.isEmpty()) {
+                    int slash = path.lastIndexOf('/');
+                    String parent = slash < 0 ? ""
+                            : path.substring(0, slash);
+                    content.addView(ui.flatRow(R.drawable.ic_arrow_up,
+                            "Parent folder",
+                            parent.isEmpty() ? share : parent, null,
+                            ui.accent, () -> showSmbScreen(host, share,
+                                    user, pass, parent)));
+                }
+                for (String[] entry : finalEntries) {
+                    final String name = entry[0];
+                    final boolean dir = "1".equals(entry[1]);
+                    long size = 0;
+                    try {
+                        size = Long.parseLong(entry[2]);
+                    } catch (Exception ignored) {
+                    }
+                    final String child = path.isEmpty() ? name
+                            : path + "/" + name;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(ui.dp(18), ui.dp(11), ui.dp(18),
+                            ui.dp(11));
+                    row.setBackground(ui.ripple());
+                    row.setClickable(true);
+                    row.addView(ui.icon(dir ? R.drawable.ic_folder
+                                    : R.drawable.ic_file, 24,
+                            dir ? 0xFFF2A93B : ui.accent));
+                    LinearLayout texts = new LinearLayout(this);
+                    texts.setOrientation(LinearLayout.VERTICAL);
+                    texts.setPadding(ui.dp(16), 0, 0, 0);
+                    TextView title = ui.text(name, 15, ui.text, false);
+                    title.setSingleLine(true);
+                    title.setEllipsize(
+                            android.text.TextUtils.TruncateAt.END);
+                    texts.addView(title);
+                    TextView sub = ui.text(dir ? child
+                            : FileOps.formatSize(size) + "  -  " + child,
+                            12, ui.muted, false);
+                    sub.setSingleLine(true);
+                    sub.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
+                    texts.addView(sub);
+                    row.addView(texts);
+                    row.setOnClickListener(v -> {
+                        if (dir) {
+                            pushOverlay(() -> showSmbScreen(host, share,
+                                    user, pass, path));
+                            showSmbScreen(host, share, user, pass, child);
+                        } else {
+                            downloadSmbFile(host, share, user, pass,
+                                    child, name);
+                        }
+                    });
+                    row.setOnLongClickListener(v -> {
+                        if (haptics) ui.haptic(v);
+                        Ui.Sheet sheet = ui.floatingTools(this, name,
+                                child);
+                        if (!dir) {
+                            ui.sheetRow(sheet, R.drawable.ic_download,
+                                    "Download here",
+                                    currentDir().getAbsolutePath(),
+                                    () -> downloadSmbFile(host, share,
+                                            user, pass, child, name));
+                        }
+                        ui.sheetRow(sheet, R.drawable.ic_copy_path,
+                                "Copy path", null,
+                                () -> copyToClipboard(child));
+                        ui.sheetRowTinted(sheet, R.drawable.ic_trash,
+                                "Delete on server", null, ui.danger,
+                                () -> confirmDialog("Delete on server?",
+                                        child, "Delete",
+                                        () -> runWithProgress(
+                                                "Deleting...", () -> {
+                                                    SmbClient.delete(host,
+                                                            share, child,
+                                                            user, pass);
+                                                    uiHandler.post(() ->
+                                                            showSmbScreen(
+                                                                    host,
+                                                                    share,
+                                                                    user,
+                                                                    pass,
+                                                                    path));
+                                                    return "Deleted " + name;
+                                                })));
+                        sheet.dialog.show();
+                        return true;
+                    });
+                    ui.pressable(row);
+                    content.addView(row);
+                }
+                stagger(content);
+            });
+        });
+    }
+
+    private void downloadSmbFile(String host, String share, String user,
+                                 String pass, String remote, String name) {
+        File dest = ZipTools.uniqueFile(new File(currentDir(), name));
+        runWithProgress("Downloading " + name + "...", () -> {
+            SmbClient.download(host, share, remote, user, pass, dest);
+            return "Downloaded " + dest.getName() + " ("
+                    + FileOps.formatSize(dest.length()) + ")";
+        });
+    }
+
+    private void showSmbUploadSheet(String host, String share, String user,
+                                    String pass, String remoteDir) {
+        Ui.Sheet sheet = ui.floatingTools(this, "Upload to SMB",
+                remoteDir.isEmpty() ? share : remoteDir);
+        File[] files = currentDir().listFiles();
+        if (files != null) {
+            Arrays.sort(files, Comparator.comparing(
+                    f -> f.getName().toLowerCase(Locale.ROOT)));
+            for (File f : files) {
+                if (!f.isFile()) continue;
+                final File file = f;
+                ui.sheetRow(sheet, R.drawable.ic_file, file.getName(),
+                        FileOps.formatSize(file.length()),
+                        () -> runWithProgress("Uploading...", () -> {
+                            SmbClient.upload(host, share, remoteDir,
+                                    user, pass, file);
+                            return "Uploaded " + file.getName();
+                        }));
+            }
+        }
+        sheet.dialog.show();
+    }
+
+    // ---- Shizuku -----------------------------------------------------------------------
+
+    private void showShizukuScreen() {
+        LinearLayout content = overlayScreen("Shizuku",
+                "Privileged shell without root");
+        overlayNote(content, ShizukuTools.statusText(this));
+        content.addView(ui.flatRow(R.drawable.ic_check,
+                "Request permission",
+                "Allow Pakra in the Shizuku dialog", null, ui.accent,
+                () -> {
+                    ShizukuTools.requestPermission(1001);
+                    toast("Check the Shizuku permission dialog");
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_open_with,
+                "Open Shizuku app", null, null, ui.accent, () -> {
+                    Intent intent = getPackageManager()
+                            .getLaunchIntentForPackage(
+                                    "moe.shizuku.privileged.api");
+                    if (intent != null) startActivity(intent);
+                    else toast("Shizuku app is not installed");
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_folder,
+                "Browse Android/data",
+                "/storage/emulated/0/Android/data", null, ui.accent,
+                () -> showShizukuDir(
+                        "/storage/emulated/0/Android/data")));
+        content.addView(ui.flatRow(R.drawable.ic_folder,
+                "Browse Android/obb",
+                "/storage/emulated/0/Android/obb", null, ui.accent,
+                () -> showShizukuDir("/storage/emulated/0/Android/obb")));
+        content.addView(ui.flatRow(R.drawable.ic_terminal,
+                "Run shell command", "As shell (uid 2000) via Shizuku",
+                null, ui.accent, () -> inputDialog("Shizuku shell",
+                        null, "id; ls /storage/emulated/0", "",
+                        "Run", command -> {
+                            if (command.isEmpty()) return;
+                            showReport("Shizuku: " + command,
+                                    () -> ShizukuTools
+                                            .execShell(command));
+                        })));
+        content.addView(ui.flatRow(R.drawable.ic_refresh, "Refresh status",
+                null, null, ui.accent, this::showShizukuScreen));
+        stagger(content);
+    }
+
+    private void showShizukuDir(String path) {
+        LinearLayout content = overlayScreen("Shizuku files", path);
+        TextView note = overlayNote(content, "Listing via Shizuku...");
+        io.execute(() -> {
+            List<String> names;
+            String error = null;
+            try {
+                names = ShizukuTools.listDir(path);
+            } catch (Exception e) {
+                names = new ArrayList<>();
+                error = e.getMessage();
+            }
+            List<String> finalNames = names;
+            String finalError = error;
+            uiHandler.post(() -> {
+                content.removeView(note);
+                if (finalError != null) {
+                    overlayNote(content, finalError);
+                    content.addView(ui.flatRow(R.drawable.ic_info,
+                            "Shizuku status and setup", null, null,
+                            ui.accent, this::showShizukuScreen));
+                    return;
+                }
+                String parent = new File(path).getParent();
+                if (parent != null) {
+                    content.addView(ui.flatRow(R.drawable.ic_arrow_up,
+                            "Parent folder", parent, null, ui.accent,
+                            () -> showShizukuDir(parent)));
+                }
+                for (String raw : finalNames) {
+                    final boolean dir = raw.endsWith("/");
+                    String clean = raw;
+                    while (clean.endsWith("/") || clean.endsWith("@")) {
+                        clean = clean.substring(0, clean.length() - 1);
+                    }
+                    final String name = clean;
+                    final String child = path + "/" + name;
+                    content.addView(ui.flatRow(
+                            dir ? R.drawable.ic_folder
+                                    : R.drawable.ic_file,
+                            name, child, dir ? "folder" : null, ui.accent,
+                            () -> {
+                                if (dir) {
+                                    pushOverlay(() ->
+                                            showShizukuDir(path));
+                                    showShizukuDir(child);
+                                } else {
+                                    showReport(name,
+                                            () -> ShizukuTools.execShell(
+                                                    "ls -l "
+                                                            + RootTools
+                                                                    .shellQuote(
+                                                                            child)));
+                                }
+                            }));
+                }
+                stagger(content);
+            });
+        });
+    }
+
+    // ---- cloud / Nextcloud / LAN / script / translator / updater ------------------------
+
+    private void promptNextcloud() {
+        inputDialog("Nextcloud server", "Your Nextcloud address",
+                "https://cloud.example.com",
+                prefs.getString("nextcloudServer", ""), "Continue",
+                server -> {
+                    if (server.isEmpty()) return;
+                    inputDialog("Nextcloud username", null, "Username",
+                            prefs.getString("nextcloudUser", ""),
+                            "Continue", user -> passwordDialog(
+                                    "Nextcloud password",
+                                    "Use an app password if two-factor "
+                                            + "login is on", pass -> {
+                                        prefs.edit()
+                                                .putString(
+                                                        "nextcloudServer",
+                                                        server)
+                                                .putString("nextcloudUser",
+                                                        user)
+                                                .apply();
+                                        String url = PlatformAdvanced
+                                                .nextcloudWebDavUrl(server,
+                                                        user);
+                                        showNetworkScreen("WebDAV", url, 0,
+                                                user, pass, url);
+                                    }));
+                });
+    }
+
+    private void showCloudScreen() {
+        LinearLayout content = overlayScreen("Cloud storage",
+                "Nextcloud and WebDAV work in Pakra");
+        content.addView(ui.flatRow(R.drawable.ic_cloud,
+                "Connect Nextcloud", "Through WebDAV", null, ui.accent,
+                this::promptNextcloud));
+        content.addView(ui.flatRow(R.drawable.ic_cloud, "WebDAV client",
+                "Any WebDAV server", null, ui.accent,
+                () -> promptNetworkConnect("WebDAV")));
+        content.addView(ui.flatRow(R.drawable.ic_info, "Cloud guide",
+                "What works, what needs their own apps", null, ui.accent,
+                () -> showReportText("Cloud storage in Pakra",
+                        PlatformAdvanced.cloudGuide())));
+        String[] links = PlatformAdvanced.cloudLinks();
+        for (int i = 0; i + 1 < links.length; i += 2) {
+            final String url = links[i + 1];
+            content.addView(ui.flatRow(R.drawable.ic_open_with, links[i],
+                    url, null, ui.accent, () -> openUrl(url)));
+        }
+        stagger(content);
+    }
+
+    private void showLanScreen() {
+        LinearLayout content = overlayScreen("LAN discovery",
+                "Devices on your Wi-Fi network");
+        String prefix = PlatformAdvanced.localSubnetPrefix(this);
+        overlayNote(content, "Probes ports 21, 22, 80, 443, 445 and "
+                + "8080 on every address in your subnet. Only your own "
+                + "network is scanned; no login is tried.");
+        EditText input = plainInput("Subnet, e.g. 192.168.1",
+                prefix == null ? "" : prefix);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(4));
+        box.addView(input);
+        box.addView(ui.divider());
+        content.addView(box);
+        TextView status = overlayNote(content, "");
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        content.addView(ui.flatRow(R.drawable.ic_search, "Scan network",
+                null, null, ui.accent, () -> {
+                    String subnet = input.getText().toString().trim();
+                    if (subnet.isEmpty()) {
+                        toast("Enter a subnet like 192.168.1");
+                        return;
+                    }
+                    status.setText("Scanning " + subnet + ".1 - "
+                            + subnet + ".254 ...");
+                    results.removeAllViews();
+                    io.execute(() -> {
+                        List<String> found = PlatformAdvanced.scanLan(
+                                subnet, 300, (done, total, hit) ->
+                                        uiHandler.post(() ->
+                                                status.setText("Scanning "
+                                                        + done + " / "
+                                                        + total)));
+                        uiHandler.post(() -> {
+                            status.setText(found.isEmpty()
+                                    ? "No devices with open service "
+                                            + "ports found."
+                                    : found.size() + " device(s) found. "
+                                            + "Tap one to copy its "
+                                            + "address.");
+                            for (String line : found) {
+                                final String hit = line;
+                                String host = line.split("\\s+")[0];
+                                results.addView(ui.flatRow(
+                                        R.drawable.ic_phone, host, line,
+                                        null, ui.accent,
+                                        () -> copyToClipboard(host)));
+                                if (line.contains("445")) {
+                                    results.addView(ui.flatRow(
+                                            R.drawable.ic_server,
+                                            "Open SMB on " + host, null,
+                                            null, ui.accent, () -> {
+                                                prefs.edit().putString(
+                                                        "smbHost", host)
+                                                        .apply();
+                                                promptSmb();
+                                            }));
+                                }
+                            }
+                        });
+                    });
+                }));
+        content.addView(results);
+        stagger(content);
+    }
+
+    private void showScriptScreen() {
+        LinearLayout content = overlayScreen("Script engine",
+                "JavaScript in " + currentDir().getName());
+        overlayNote(content, "Scripts run sandboxed inside the current "
+                + "folder with the pakra file API. Edit the sample, "
+                + "then run it.");
+        EditText editor = new EditText(this);
+        editor.setText(PlatformAdvanced.SAMPLE_SCRIPT);
+        editor.setTextSize(13);
+        editor.setTypeface(Typeface.MONOSPACE);
+        editor.setTextColor(ui.text);
+        editor.setHintTextColor(ui.muted);
+        editor.setBackgroundColor(Color.TRANSPARENT);
+        editor.setGravity(Gravity.TOP);
+        editor.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(10));
+        editor.setMinLines(12);
+        content.addView(editor);
+        content.addView(ui.divider());
+        TextView output = overlayNote(content, "Output appears here.");
+        output.setTypeface(Typeface.MONOSPACE);
+        output.setTextIsSelectable(true);
+        File workDir = currentDir();
+        content.addView(ui.flatRow(R.drawable.ic_play, "Run script",
+                "In " + workDir.getAbsolutePath(), null, ui.accent,
+                () -> {
+                    String script = editor.getText().toString();
+                    output.setText("Running...");
+                    io.execute(() -> {
+                        String result = PlatformAdvanced.runScript(
+                                script, workDir);
+                        uiHandler.post(() -> {
+                            output.setText(result);
+                            loadCurrent();
+                        });
+                    });
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_refresh,
+                "Load sample script", null, null, ui.accent,
+                () -> editor.setText(PlatformAdvanced.SAMPLE_SCRIPT)));
+        content.addView(ui.flatRow(R.drawable.ic_save, "Save script",
+                "To script.js in this folder", null, ui.accent,
+                () -> runWithProgress("Saving script...", () -> {
+                    File dest = ZipTools.uniqueFile(
+                            new File(workDir, "script.js"));
+                    Files.write(dest.toPath(), editor.getText()
+                            .toString().getBytes(StandardCharsets.UTF_8));
+                    return "Saved " + dest.getName();
+                })));
+        stagger(content);
+    }
+
+    private void showTranslatorScreen() {
+        LinearLayout content = overlayScreen("Translator",
+                "Offline dictionary translation");
+        overlayNote(content, "Uses your own CSV dictionary "
+                + "(source,target per line). Longest match wins; "
+                + "unknown words stay unchanged.");
+        EditText input = new EditText(this);
+        input.setHint("Text to translate");
+        input.setTextSize(15);
+        input.setTextColor(ui.text);
+        input.setHintTextColor(ui.muted);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setGravity(Gravity.TOP);
+        input.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(10));
+        input.setMinLines(4);
+        content.addView(input);
+        content.addView(ui.divider());
+        TextView output = overlayNote(content, "Translation appears here.");
+        output.setTextIsSelectable(true);
+        content.addView(ui.flatRow(R.drawable.ic_edit, "Translate", null,
+                null, ui.accent, () -> {
+                    String dictCsv = prefs.getString("translatorDict",
+                            MiscAdvanced.dictionaryTemplate());
+                    java.util.Map<String, String> dict = MiscAdvanced
+                            .loadDictionaryCsv(dictCsv);
+                    output.setText(MiscAdvanced.translateText(
+                            input.getText().toString(), dict)
+                            + "\n\n(" + dict.size()
+                            + " dictionary entries)");
+                }));
+        content.addView(ui.flatRow(R.drawable.ic_list, "Edit dictionary",
+                "CSV: source,target per line", null, ui.accent,
+                this::editDictionary));
+        content.addView(ui.flatRow(R.drawable.ic_folder_open,
+                "Import dictionary CSV", "Pick a .csv file", null,
+                ui.accent, () -> pickFile(file -> io.execute(() -> {
+                    try {
+                        String csv = new String(Files.readAllBytes(
+                                file.toPath()), StandardCharsets.UTF_8);
+                        prefs.edit().putString("translatorDict", csv)
+                                .apply();
+                        uiHandler.post(() -> toast("Dictionary imported: "
+                                + MiscAdvanced.loadDictionaryCsv(csv)
+                                        .size() + " entries"));
+                    } catch (Exception e) {
+                        uiHandler.post(() -> toast(
+                                "Import failed: " + e.getMessage()));
+                    }
+                }))));
+        content.addView(ui.flatRow(R.drawable.ic_refresh,
+                "Reset dictionary to template", null, null, ui.accent,
+                () -> {
+                    prefs.edit().putString("translatorDict",
+                            MiscAdvanced.dictionaryTemplate()).apply();
+                    toast("Dictionary reset");
+                }));
+        stagger(content);
+    }
+
+    private void editDictionary() {
+        LinearLayout content = dialogContent("Dictionary CSV",
+                "One entry per line: source,target");
+        EditText editor = new EditText(this);
+        editor.setText(prefs.getString("translatorDict",
+                MiscAdvanced.dictionaryTemplate()));
+        editor.setTextSize(13);
+        editor.setTypeface(Typeface.MONOSPACE);
+        editor.setTextColor(ui.text);
+        editor.setBackgroundColor(Color.TRANSPARENT);
+        editor.setGravity(Gravity.TOP);
+        editor.setMinLines(10);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(editor);
+        content.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(320)));
+        Dialog dialog = ui.centerDialog(this, content);
+        addDialogActions(content, dialog,
+                new String[]{"Cancel", "Save dictionary"},
+                new Runnable[]{null, () -> {
+                    prefs.edit().putString("translatorDict",
+                            editor.getText().toString()).apply();
+                    toast("Dictionary saved");
+                }});
+        dialog.show();
+    }
+
+    private void showUpdaterScreen() {
+        LinearLayout content = overlayScreen("Updates",
+                "Pakra V0.3.0 installed");
+        TextView note = overlayNote(content,
+                "Checking GitHub for the latest release...");
+        ui.pulse(note);
+        io.execute(() -> {
+            try {
+                Updater.UpdateInfo info = Updater.checkLatest();
+                uiHandler.post(() -> {
+                    content.removeView(note);
+                    boolean newer = info.isNewerThan("0.3.0");
+                    overlayNote(content, (newer
+                            ? "Update available: " : "Latest release: ")
+                            + info.name
+                            + (info.version.isEmpty() ? ""
+                                    : "  (V" + info.version + ")")
+                            + (info.apkSize > 0 ? "  -  "
+                                    + FileOps.formatSize(info.apkSize)
+                                    : ""));
+                    if (!info.body.isEmpty()) {
+                        content.addView(ui.flatRow(R.drawable.ic_info,
+                                "Release notes", null, null, ui.accent,
+                                () -> showReportText(info.name,
+                                        info.body)));
+                    }
+                    if (info.apkUrl != null) {
+                        content.addView(ui.flatRow(
+                                R.drawable.ic_download,
+                                newer ? "Download and install update"
+                                        : "Download latest APK",
+                                "To Download/Pakra", null, ui.accent,
+                                () -> downloadUpdate(info)));
+                    }
+                    content.addView(ui.flatRow(R.drawable.ic_cloud,
+                            "Open releases page", null, null, ui.accent,
+                            () -> openUrl("https://github.com/"
+                                    + "J4K-iTeach/Pakra/releases")));
+                    stagger(content);
+                });
+            } catch (Exception e) {
+                uiHandler.post(() -> {
+                    content.removeView(note);
+                    overlayNote(content, "Update check failed: "
+                            + e.getMessage());
+                    content.addView(ui.flatRow(R.drawable.ic_refresh,
+                            "Try again", null, null, ui.accent,
+                            this::showUpdaterScreen));
+                });
+            }
+        });
+    }
+
+    private void downloadUpdate(Updater.UpdateInfo info) {
+        runWithProgress("Downloading update...", () -> {
+            File apk = Updater.downloadApk(this, info.apkUrl,
+                    pakraDownloadDir(), null);
+            uiHandler.post(() -> confirmDialog("Install update?",
+                    apk.getName() + " downloaded to Download/Pakra.",
+                    "Install", () -> installApk(apk)));
+            return "Downloaded " + apk.getName();
+        });
+    }
+
+    private void exportSettingsAction() {
+        runWithProgress("Exporting settings...", () -> {
+            File out = MiscAdvanced.exportSettings(this,
+                    pakraDownloadDir());
+            return "Settings saved to " + out.getAbsolutePath();
+        });
+    }
+
+    private void importSettingsAction() {
+        pickFile(file -> runWithProgress("Importing settings...", () -> {
+            String result = MiscAdvanced.importSettings(this, file);
+            uiHandler.post(() -> {
+                toast("Settings imported - restarting Pakra");
+                recreate();
+            });
+            return result;
+        }));
+    }
+
+    private void showSearchHistoryScreen() {
+        LinearLayout content = overlayScreen("Search history", null);
+        List<String> history = MiscAdvanced.searchHistory(this);
+        if (history.isEmpty()) {
+            overlayNote(content, "No searches yet.");
+        }
+        for (String query : history) {
+            final String item = query;
+            content.addView(ui.flatRow(R.drawable.ic_search, item, null,
+                    null, ui.accent, () -> {
+                        searchQuery = item;
+                        MiscAdvanced.saveSearchHistory(this, item);
+                        archiveFile = null;
+                        searchMode = true;
+                        selected.clear();
+                        closeOverlay();
+                        loadCurrent();
+                    }));
+        }
+        if (!history.isEmpty()) {
+            content.addView(ui.flatRow(R.drawable.ic_clean,
+                    "Clear search history", null, null, ui.danger,
+                    () -> {
+                        MiscAdvanced.clearSearchHistory(this);
+                        showSearchHistoryScreen();
+                    }));
+        }
+        stagger(content);
+    }
+
+    // ---- root advanced ------------------------------------------------------------------
+
+    private void showRemountSheet(boolean rw) {
+        Ui.Sheet sheet = ui.floatingTools(this,
+                rw ? "Remount read-write" : "Remount read-only",
+                "Root required; dynamic partitions may refuse");
+        for (String point : new String[]{"/system", "/vendor",
+                "/product", "/odm", "/"}) {
+            final String mountPoint = point;
+            ui.sheetRow(sheet, R.drawable.ic_root, mountPoint, null,
+                    () -> confirmDialog(
+                            "Remount " + mountPoint + " "
+                                    + (rw ? "read-write" : "read-only")
+                                    + "?",
+                            "This changes the live mount as root.",
+                            "Remount",
+                            () -> showReport("Remount " + mountPoint,
+                                    () -> RootTools.remount(mountPoint,
+                                            rw))));
+        }
+        sheet.dialog.show();
+    }
+
+    private void promptRootChmod(String childPath, String parentPath) {
+        promptTwo("chmod as root", childPath, "Mode, e.g. 755 or u+x",
+                "755", "Recursive? yes / no", "no", "Apply",
+                (mode, recursive) -> runWithProgress("chmod...", () -> {
+                    RootTools.chmod(childPath, mode,
+                            recursive.equalsIgnoreCase("yes"));
+                    uiHandler.post(() -> showRootDirScreen(parentPath));
+                    return "chmod " + mode + " done";
+                }));
+    }
+
+    private void promptRootChown(String childPath, String parentPath) {
+        promptTwo("chown as root", childPath, "Owner, e.g. root:shell",
+                "root:shell", "Recursive? yes / no", "no", "Apply",
+                (owner, recursive) -> runWithProgress("chown...", () -> {
+                    RootTools.chown(childPath, owner,
+                            recursive.equalsIgnoreCase("yes"));
+                    uiHandler.post(() -> showRootDirScreen(parentPath));
+                    return "chown " + owner + " done";
+                }));
+    }
+
+    private void promptRootCopyMove(String childPath, String parentPath,
+                                    boolean move) {
+        inputDialog(move ? "Move as root" : "Copy as root", childPath,
+                "Destination path", parentPath, move ? "Move" : "Copy",
+                dest -> {
+                    if (dest.isEmpty()) return;
+                    runWithProgress(move ? "Moving as root..."
+                            : "Copying as root...", () -> {
+                        if (move) {
+                            RootTools.move(childPath, dest);
+                        } else {
+                            RootTools.copy(childPath, dest, true);
+                        }
+                        uiHandler.post(() ->
+                                showRootDirScreen(parentPath));
+                        return (move ? "Moved to " : "Copied to ") + dest;
+                    });
+                });
+    }
+
+    // ---- APK editing helpers ----------------------------------------------------------------
+
+    private byte[] readZipEntryBytes(File apk, String entryName)
+            throws IOException {
+        try (ZipFile zip = new ZipFile(apk)) {
+            ZipEntry entry = zip.getEntry(entryName);
+            if (entry == null) {
+                throw new IOException("No " + entryName + " in "
+                        + apk.getName());
+            }
+            try (InputStream in = zip.getInputStream(entry);
+                 java.io.ByteArrayOutputStream out =
+                         new java.io.ByteArrayOutputStream()) {
+                byte[] buffer = new byte[128 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, n);
+                    if (out.size() > 96 * 1024 * 1024) {
+                        throw new IOException(entryName
+                                + " is too large to edit in memory");
+                    }
+                }
+                return out.toByteArray();
+            }
+        }
+    }
+
+    private String firstDexEntry(File apk) throws IOException {
+        try (ZipFile zip = new ZipFile(apk)) {
+            if (zip.getEntry("classes.dex") != null) {
+                return "classes.dex";
+            }
+            java.util.Enumeration<? extends ZipEntry> entries =
+                    zip.entries();
+            while (entries.hasMoreElements()) {
+                String name = entries.nextElement().getName();
+                if (name.matches("classes\\d*\\.dex")) return name;
+            }
+        }
+        throw new IOException("No classes.dex in " + apk.getName());
+    }
+
+    private byte[] readDexBytes(File apk) throws IOException {
+        return readZipEntryBytes(apk, firstDexEntry(apk));
+    }
+
+    /** Write a copy of the APK with one entry replaced. Stored
+     *  entries stay stored (CRC and sizes set), old signature files
+     *  are dropped so the copy can be re-signed cleanly. */
+    private File zipReplaceEntry(File apk, String entryName,
+                                 byte[] newBytes, String suffix)
+            throws IOException {
+        File dest = ZipTools.uniqueFile(new File(apk.getParentFile(),
+                FileOps.stem(apk.getName()) + suffix + ".apk"));
+        boolean replaced = false;
+        try (ZipFile zip = new ZipFile(apk);
+             ZipOutputStream out = new ZipOutputStream(
+                     new BufferedOutputStream(
+                             new FileOutputStream(dest)))) {
+            java.util.Enumeration<? extends ZipEntry> entries =
+                    zip.entries();
+            byte[] buffer = new byte[128 * 1024];
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                String upper = name.toUpperCase(Locale.ROOT);
+                if (upper.startsWith("META-INF/")
+                        && (upper.endsWith(".SF") || upper.endsWith(".RSA")
+                                || upper.endsWith(".DSA")
+                                || upper.endsWith(".EC")
+                                || upper.endsWith("MANIFEST.MF"))) {
+                    continue;
+                }
+                boolean isTarget = name.equals(entryName);
+                ZipEntry copy = new ZipEntry(name);
+                copy.setTime(entry.getTime());
+                if (isTarget) {
+                    replaced = true;
+                    if (entry.getMethod() == ZipEntry.STORED) {
+                        CRC32 crc = new CRC32();
+                        crc.update(newBytes);
+                        copy.setMethod(ZipEntry.STORED);
+                        copy.setSize(newBytes.length);
+                        copy.setCompressedSize(newBytes.length);
+                        copy.setCrc(crc.getValue());
+                    } else {
+                        copy.setMethod(ZipEntry.DEFLATED);
+                    }
+                    out.putNextEntry(copy);
+                    out.write(newBytes);
+                    out.closeEntry();
+                } else if (entry.getMethod() == ZipEntry.STORED
+                        && !entry.isDirectory()) {
+                    copy.setMethod(ZipEntry.STORED);
+                    copy.setSize(entry.getSize());
+                    copy.setCompressedSize(entry.getCompressedSize());
+                    copy.setCrc(entry.getCrc());
+                    out.putNextEntry(copy);
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        int n;
+                        while ((n = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, n);
+                        }
+                    }
+                    out.closeEntry();
+                } else {
+                    copy.setMethod(ZipEntry.DEFLATED);
+                    out.putNextEntry(copy);
+                    if (!entry.isDirectory()) {
+                        try (InputStream in = zip.getInputStream(entry)) {
+                            int n;
+                            while ((n = in.read(buffer)) != -1) {
+                                out.write(buffer, 0, n);
+                            }
+                        }
+                    }
+                    out.closeEntry();
+                }
+            }
+        }
+        if (!replaced) {
+            dest.delete();
+            throw new IOException("No " + entryName + " in "
+                    + apk.getName());
+        }
+        return dest;
+    }
+
+    private void modifiedCopyPrompt(File modified, String what) {
+        loadCurrent();
+        confirmDialog(what + " written",
+                modified.getName() + "\n\nThe modified copy is unsigned. "
+                        + "Re-sign it before installing (updates must "
+                        + "keep the same key as the original).",
+                "Re-sign now", () -> showSignSheet(modified));
+    }
+
+    private void promptPoolReplace(final File apk, final String entryName,
+                                   final String label) {
+        promptTwo("Replace " + label + " string",
+                "In-place edit: the new text must be the same length "
+                        + "or shorter. A modified APK copy is written.",
+                "Exact old string", "", "New string (same or shorter)",
+                "", "Replace", (oldText, newText) -> {
+                    if (oldText.isEmpty()) {
+                        toast("Enter the exact old string");
+                        return;
+                    }
+                    io.execute(() -> {
+                        try {
+                            byte[] data = readZipEntryBytes(apk,
+                                    entryName);
+                            byte[] edited = DexEditor.replacePoolString(
+                                    data, oldText, newText);
+                            File out = zipReplaceEntry(apk, entryName,
+                                    edited, "-modified");
+                            uiHandler.post(() -> modifiedCopyPrompt(out,
+                                    "Modified APK"));
+                        } catch (Exception e) {
+                            uiHandler.post(() -> toast("Replace failed: "
+                                    + e.getMessage()));
+                        }
+                    });
+                });
+    }
+
+    private void promptDexReplace(final File apk) {
+        promptTwo("Replace DEX string",
+                "DEX in-place edit needs exactly the same character "
+                        + "count. A modified APK copy is written.",
+                "Exact old string", "", "New string (same length)",
+                "", "Replace", (oldText, newText) -> {
+                    if (oldText.isEmpty()) {
+                        toast("Enter the exact old string");
+                        return;
+                    }
+                    io.execute(() -> {
+                        try {
+                            String dexEntry = firstDexEntry(apk);
+                            byte[] dex = readZipEntryBytes(apk, dexEntry);
+                            byte[] edited = DexEditor
+                                    .replaceStringSameLength(dex, oldText,
+                                            newText);
+                            File out = zipReplaceEntry(apk, dexEntry,
+                                    edited, "-modified");
+                            uiHandler.post(() -> modifiedCopyPrompt(out,
+                                    "Modified APK"));
+                        } catch (Exception e) {
+                            uiHandler.post(() -> toast("Replace failed: "
+                                    + e.getMessage()));
+                        }
+                    });
+                });
+    }
+
+    private void repairDexAction(final File apk) {
+        io.execute(() -> {
+            try {
+                String dexEntry = firstDexEntry(apk);
+                byte[] dex = readZipEntryBytes(apk, dexEntry);
+                byte[] repaired = ApkAdvanced.dexRepair(dex);
+                File out = zipReplaceEntry(apk, dexEntry, repaired,
+                        "-dex-repaired");
+                uiHandler.post(() -> modifiedCopyPrompt(out,
+                        "DEX-repaired APK"));
+            } catch (Exception e) {
+                uiHandler.post(() -> toast("DEX repair failed: "
+                        + e.getMessage()));
+            }
+        });
+    }
+
+    private void exportTranslationCsv(final File apk) {
+        runWithProgress("Exporting translation CSV...", () -> {
+            String csv = ApkAdvanced.translationCsvExport(apk);
+            File dest = new File(pakraDownloadDir(),
+                    FileOps.stem(apk.getName()) + "-translation.csv");
+            Files.write(dest.toPath(),
+                    csv.getBytes(StandardCharsets.UTF_8));
+            File plain = new File(pakraDownloadDir(), "translation.csv");
+            Files.write(plain.toPath(),
+                    csv.getBytes(StandardCharsets.UTF_8));
+            return "Saved " + dest.getAbsolutePath()
+                    + " (also translation.csv for re-import). Fill the "
+                    + "translation column, keep text same-or-shorter, "
+                    + "then Import translation CSV.";
+        });
+    }
+
+    private void importTranslationCsv(final File apk) {
+        File plain = new File(pakraDownloadDir(), "translation.csv");
+        if (plain.isFile()) {
+            confirmDialog("Import translation.csv?",
+                    plain.getAbsolutePath() + "\n\nTranslations are "
+                            + "applied to resources.arsc in a modified "
+                            + "copy. Each translation must fit the "
+                            + "original string length.",
+                    "Import", () -> applyTranslationCsv(apk, plain));
+        } else {
+            toast("No Download/Pakra/translation.csv - pick the CSV");
+            pickFile(csv -> applyTranslationCsv(apk, csv));
+        }
+    }
+
+    private void applyTranslationCsv(final File apk, final File csvFile) {
+        io.execute(() -> {
+            try {
+                String csv = new String(Files.readAllBytes(
+                        csvFile.toPath()), StandardCharsets.UTF_8);
+                byte[] arsc = ApkAdvanced.translationCsvImport(apk, csv);
+                File out = zipReplaceEntry(apk, "resources.arsc", arsc,
+                        "-translated");
+                uiHandler.post(() -> modifiedCopyPrompt(out,
+                        "Translated APK"));
+            } catch (Exception e) {
+                uiHandler.post(() -> toast("Import failed: "
+                        + e.getMessage()));
+            }
+        });
+    }
+
+    private void promptClone(final File apk) {
+        promptTwo("Clone attempt",
+                "Rewrites the package name (same length or shorter) "
+                        + "and app label in a copy. "
+                        + "Re-sign afterwards; some apps also check "
+                        + "their identity in code and may refuse.",
+                "New package, e.g. com.example.clone", "",
+                "New app label", "", "Clone", (pkg, label) -> {
+                    if (pkg.isEmpty()) {
+                        toast("Enter a new package name");
+                        return;
+                    }
+                    io.execute(() -> {
+                        try {
+                            File out = ApkAdvanced.cloneAttempt(apk,
+                                    pakraDownloadDir(), pkg,
+                                    label.isEmpty() ? null : label);
+                            uiHandler.post(() -> modifiedCopyPrompt(out,
+                                    "Clone APK"));
+                        } catch (Exception e) {
+                            uiHandler.post(() -> toast("Clone failed: "
+                                    + e.getMessage()));
+                        }
+                    });
+                });
+    }
+
+    private void promptShrinkCopy(final File apk) {
+        inputDialog("Shrink copy",
+                "Entry names to remove, separated by commas. Use the "
+                        + "Shrinker report to choose; removing needed "
+                        + "resources can break the app.",
+                "res/drawable-xxhdpi/big.png, assets/unused.bin", "",
+                "Write copy", value -> {
+                    List<String> remove = new ArrayList<>();
+                    for (String part : value.split(",")) {
+                        String name = part.trim();
+                        if (!name.isEmpty()) remove.add(name);
+                    }
+                    if (remove.isEmpty()) {
+                        toast("Name at least one entry to remove");
+                        return;
+                    }
+                    io.execute(() -> {
+                        try {
+                            File out = ApkAdvanced.shrinkCopy(apk,
+                                    pakraDownloadDir(), remove);
+                            uiHandler.post(() -> modifiedCopyPrompt(out,
+                                    "Shrunk APK"));
+                        } catch (Exception e) {
+                            uiHandler.post(() -> toast("Shrink failed: "
+                                    + e.getMessage()));
+                        }
+                    });
+                });
+    }
+
+    private void extractResourcesAction(final File apk) {
+        runWithProgress("Extracting resources...", () -> {
+            File dir = new File(pakraDownloadDir(),
+                    FileOps.stem(apk.getName()) + "-resources");
+            int count = ApkParsers.extractResources(apk, dir);
+            return "Extracted " + count + " resource(s) to "
+                    + dir.getAbsolutePath();
+        });
+    }
+
+    private void extractProjectAction(final File apk) {
+        runWithProgress("Extracting project...", () -> {
+            File dir = new File(pakraDownloadDir(),
+                    FileOps.stem(apk.getName()) + "-project");
+            File project = ApkAdvanced.extractProject(apk, dir);
+            return "Project extracted to " + project.getAbsolutePath()
+                    + ". Edit files, then Rebuild project.";
+        });
+    }
+
+    private void promptRebuildProject(final File apk) {
+        File guess = new File(pakraDownloadDir(),
+                FileOps.stem(apk.getName()) + "-project");
+        inputDialog("Rebuild project",
+                "Project folder to pack back into an APK",
+                "Project folder path", guess.getAbsolutePath(),
+                "Rebuild", path -> {
+                    File projectDir = new File(path);
+                    if (!projectDir.isDirectory()) {
+                        toast("Project folder not found: " + path);
+                        return;
+                    }
+                    io.execute(() -> {
+                        try {
+                            File dest = ZipTools.uniqueFile(new File(
+                                    pakraDownloadDir(),
+                                    FileOps.stem(apk.getName())
+                                            + "-rebuilt.apk"));
+                            File out = ApkAdvanced.rebuildProject(
+                                    projectDir, dest);
+                            uiHandler.post(() -> modifiedCopyPrompt(out,
+                                    "Rebuilt APK"));
+                        } catch (Exception e) {
+                            uiHandler.post(() -> toast(
+                                    "Rebuild failed: "
+                                            + e.getMessage()));
+                        }
+                    });
+                });
+    }
+
+    private void mergeSplitsAction(final File bundle) {
+        io.execute(() -> {
+            try {
+                File out = ApkAdvanced.mergeSplits(bundle,
+                        pakraDownloadDir());
+                uiHandler.post(() -> modifiedCopyPrompt(out,
+                        "Merged APK"));
+            } catch (Exception e) {
+                uiHandler.post(() -> toast("Merge failed: "
+                        + e.getMessage()));
+            }
+        });
+        toast("Merging splits...");
+    }
+
+    private void showDexClasses(final File apk) {
+        LinearLayout content = overlayScreen("Classes",
+                apk.getName());
+        TextView note = overlayNote(content, "Reading DEX...");
+        io.execute(() -> {
+            List<String> classes;
+            String error = null;
+            try {
+                classes = DexEditor.classNames(readDexBytes(apk));
+            } catch (Exception e) {
+                classes = new ArrayList<>();
+                error = e.getMessage();
+            }
+            List<String> finalClasses = classes;
+            String finalError = error;
+            uiHandler.post(() -> {
+                content.removeView(note);
+                if (finalError != null) {
+                    overlayNote(content, "DEX read failed: "
+                            + finalError);
+                    return;
+                }
+                EditText filter = plainInput(
+                        "Filter " + finalClasses.size() + " classes",
+                        "");
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setPadding(ui.dp(18), ui.dp(4), ui.dp(18),
+                        ui.dp(4));
+                box.addView(filter);
+                box.addView(ui.divider());
+                content.addView(box);
+                LinearLayout list = new LinearLayout(this);
+                list.setOrientation(LinearLayout.VERTICAL);
+                content.addView(list);
+                Runnable rebuild = () -> {
+                    list.removeAllViews();
+                    String query = filter.getText().toString()
+                            .toLowerCase(Locale.ROOT);
+                    int shown = 0;
+                    for (String name : finalClasses) {
+                        if (!query.isEmpty() && !name.toLowerCase(
+                                Locale.ROOT).contains(query)) {
+                            continue;
+                        }
+                        if (shown >= 500) break;
+                        shown++;
+                        final String className = name;
+                        list.addView(ui.flatRow(R.drawable.ic_code,
+                                className, null, null, ui.accent,
+                                () -> showDexClassSheet(apk,
+                                        className)));
+                    }
+                    if (shown == 500) {
+                        overlayNote(list, "Showing first 500 matches - "
+                                + "filter to narrow down.");
+                    }
+                };
+                rebuild.run();
+                filter.addTextChangedListener(
+                        new android.text.TextWatcher() {
+                            @Override
+                            public void beforeTextChanged(CharSequence s,
+                                    int start, int count, int after) {
+                            }
+
+                            @Override
+                            public void onTextChanged(CharSequence s,
+                                    int start, int before, int count) {
+                                rebuild.run();
+                            }
+
+                            @Override
+                            public void afterTextChanged(
+                                    android.text.Editable s) {
+                            }
+                        });
+            });
+        });
+    }
+
+    private void showDexClassSheet(final File apk,
+                                   final String className) {
+        Ui.Sheet sheet = ui.floatingTools(this, className, apk.getName());
+        ui.sheetRow(sheet, R.drawable.ic_code, "Smali-like view", null,
+                () -> showReport(className,
+                        () -> DexEditor.classSmaliLike(readDexBytes(apk),
+                                className)));
+        ui.sheetRow(sheet, R.drawable.ic_edit, "Pseudo-Java view", null,
+                () -> showReport(className + " (pseudo-Java)",
+                        () -> ApkAdvanced.pseudoJava(apk, className)));
+        ui.sheetRow(sheet, R.drawable.ic_list, "Method list", null,
+                () -> showReport(className + " methods",
+                        () -> DexEditor.methodList(readDexBytes(apk),
+                                className)));
+        ui.sheetRow(sheet, R.drawable.ic_grep, "Cross-references", null,
+                () -> showReport("Xref: " + className,
+                        () -> ApkAdvanced.xref(apk, className)));
+        sheet.dialog.show();
     }
 
     // ---- back handling ---------------------------------------------------------------------------

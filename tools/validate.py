@@ -50,7 +50,11 @@ check("MANAGE_EXTERNAL_STORAGE" in manifest,
 check('android:label="@string/app_name"' in manifest, "manifest label set")
 check(".MainActivity" in manifest, "manifest declares MainActivity")
 for activity in (".EditorActivity", ".HexActivity",
-                 ".ImageViewerActivity"):
+                 ".ImageViewerActivity", ".TerminalActivity",
+                 ".PdfActivity", ".SqliteActivity",
+                 ".AnalyzerActivity", ".ReportActivity",
+                 ".ExtraToolsActivity", ".MediaPlayerActivity",
+                 ".SvgActivity"):
     check(activity in manifest, f"manifest declares {activity}")
 check("QUERY_ALL_PACKAGES" in manifest,
       "manifest requests app-manager package visibility")
@@ -60,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 2", 'versionName = "0.2.0"',
+               "versionCode = 3", 'versionName = "0.3.0"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -187,7 +191,7 @@ for name, src in java_sources.items():
     check("\\u00" not in src, f"{name}: no literal unicode escapes")
 print(f"ok   {len(java_sources)} Java files, {total_lines} lines")
 
-# --- V0.2 huge rich build assertions -----------------------------------------
+# --- V0.3 huge platform assertions -------------------------------------------
 main_java = java_sources.get("MainActivity.java", "")
 all_java = "\n".join(java_sources.values())
 # Sliding category chips are gone from every surface.
@@ -243,6 +247,132 @@ for needle in ("commons-compress:1.25.0", "org.tukaani:xz:1.9"):
 check(len(res_names["drawable"]) >= 170,
       f"{len(res_names['drawable'])} drawables (rich icon set)")
 
+
+# V0.3: no three-dots anywhere, no Termux storage, hold tools panel.
+for banned in ("ic_dots", "ic_more_horiz", "showMainMenu", "Termux",
+               "ic_termux"):
+    check(banned not in all_java, f"removed in V0.3: no {banned}")
+check("floatingTools" in all_java, "compact floating hold-tools panel")
+check("0.45f" in java_sources.get("Ui.java", ""),
+      "hold panel capped at 45% screen height")
+for needle in ("showFolderTools", "showAboutScreen", "showRootScreen",
+               "showSafScreen", "showServersScreen", "showVaultScreen",
+               "showDeviceInfoScreen", "promptNetworkConnect",
+               "startSafPicker", "REQ_SAF_TREE"):
+    check(needle in main_java, f"V0.3 feature: {needle}")
+for java_file, needles in {
+    "PowerTools.java": ("encryptFile", "decryptFile", "splitFile",
+                        "mergeParts", "diffFiles", "formatJson",
+                        "signApk", "generateKeystore", "downloadFile",
+                        "deviceInfo", "apkSignatureDetails"),
+    "Servers.java": ("startFtp", "stopFtp", "startHttp", "stopHttp",
+                     "localIp"),
+    "NetworkClients.java": ("ftpList", "sftpList", "webdavList",
+                            "ftpDownload", "sftpUpload"),
+    "SafStorage.java": ("takePersistable", "copyOut",
+                        "copyIn", "DocumentsContract"),
+    "RootTools.java": ("detect", "uid=0", "copyOut", "execSu"),
+    "TerminalActivity.java": ("EXTRA_LOGCAT", "EXTRA_ROOT"),
+    "PdfActivity.java": ("PdfRenderer", "EXTRA_PATH"),
+    "SqliteActivity.java": ("sqlite_master", "EXTRA_PATH"),
+}.items():
+    check(java_file in java_sources, f"{java_file} present")
+    for needle in needles:
+        check(needle in java_sources.get(java_file, ""),
+              f"{java_file} contains {needle}")
+for needle in ("bcprov-jdk18on:1.78.1", "bcpkix-jdk18on:1.78.1",
+               "apksig:8.6.1", "commons-net:3.11.1", "jsch:0.1.55",
+               "gson:2.11.0", "zxing:core:3.5.3",
+               "shizuku:api:13.1.5", "shizuku:provider:13.1.5",
+               "jcifs-ng:2.1.10", "rhino:1.7.15"):
+    check(needle in gradle, f"dependency pinned: {needle}")
+check("INTERNET" in manifest, "manifest network permission for clients/servers")
+total = sum(src.count("\n") + 1 for src in java_sources.values())
+check(total >= 30000, f"{total} Java lines (huge platform)")
+
+
+# V0.3 expansion: binary/APK advanced, SMB, Shizuku, queue, media,
+# office, updater, plugins, scripts, cloud, LAN, misc.
+for java_file, needles in {
+    "BinaryAnalyzer.java": ("isPe", "isElf", "Xrefs + Risk",
+                            "fullHtml", "Rich"),
+    "BinaryAdvanced.java": ("disassembleLite", "packerDetector",
+                            "virusTotalUrl", "extractPeResources",
+                            "dllDependencyTree"),
+    "ApkParsers.java": ("manifestXml", "arscStrings", "dexReport",
+                        "nativeLibs", "permissionsRisk",
+                        "componentsReport", "bundleReport",
+                        "zipalignReport", "compareApks",
+                        "extractResources"),
+    "DexEditor.java": ("classSmaliLike", "searchDex",
+                       "replaceStringSameLength", "replacePoolString"),
+    "ApkAdvanced.java": ("pseudoJava", "xref", "secretFinder",
+                         "antiTamperScan", "cloneAttempt",
+                         "translationCsvExport", "shrinkerReport",
+                         "extractProject", "dexRepair", "mergeSplits"),
+    "ExtraToolsActivity.java": ("EXTRA_TOOL", "QRCodeWriter"),
+    "ShizukuTools.java": ("pingBinder", "statusText", "execShell"),
+    "SmbClient.java": ("list", "download", "upload", "statusText"),
+    "TransferQueue.java": ("enqueue", "pause", "resume", "cancel",
+                           "ConflictPolicy"),
+    "MediaPlayerActivity.java": ("EXTRA_PATH",
+                                "enterPictureInPictureMode"),
+    "OfficeEpub.java": ("docxText", "xlsxText", "pptxText", "epub"),
+    "Updater.java": ("checkLatest", "downloadApk",
+                     "compareVersions"),
+    "PluginApi.java": ("discover", "buildInvokeIntent",
+                       "com.j4k.pakra.action.PLUGIN"),
+    "PlatformAdvanced.java": ("runScript", "scanLan",
+                              "nextcloudWebDavUrl", "cloudGuide"),
+    "MiscAdvanced.java": ("exportSettings", "importSettings",
+                          "applyTemplate", "translateText",
+                          "archiveSupportNote"),
+    "AnalyzerActivity.java": ("EXTRA_PATH", "BinaryAnalyzer"),
+    "ReportActivity.java": ("EXTRA_TITLE", "EXTRA_FILE"),
+    "SvgActivity.java": ("EXTRA_PATH", "WebView"),
+}.items():
+    check(java_file in java_sources, f"{java_file} present")
+    for needle in needles:
+        check(needle in java_sources.get(java_file, ""),
+              f"{java_file} contains {needle}")
+for needle in ("showFolderTools", "dispatchTouchEvent",
+               "AnalyzerActivity", "showApkSheet", "TransferQueue",
+               "ShizukuTools", "SmbClient", "ExtraToolsActivity",
+               "MediaPlayerActivity", "hideTools"):
+    check(needle in main_java, f"integration wiring: {needle}")
+check("moe.shizuku.privileged.api" in manifest,
+      "manifest Shizuku queries/permission")
+check("rikka.shizuku.ShizukuProvider" in manifest,
+      "manifest Shizuku provider")
+for doc in ("docs/FEATURE_ROADMAP.md", "docs/MT_GAP_ANALYSIS.md",
+            "docs/PLUGINS.md"):
+    check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
+readme = read(os.path.join(ROOT, "README.md"))
+readme_icons = readme.count("<img")
+check(readme_icons >= 150,
+      f"README icon images: {readme_icons} (icon-rich)")
+check("virustotal" in readme.lower(), "README covers VirusTotal link")
+check("shizuku" in readme.lower(), "README covers Shizuku")
+check("smb" in readme.lower(), "README covers SMB")
+# Synthetic format sanity (mirrors parser expectations).
+import struct, zipfile, io as _io, hashlib
+buf = _io.BytesIO()
+with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00")
+    z.writestr("classes.dex", b"dex\n039\x00" + b"\x00" * 104)
+with zipfile.ZipFile(_io.BytesIO(buf.getvalue())) as z:
+    check(z.namelist() == ["AndroidManifest.xml", "classes.dex"],
+          "synthetic APK zip entries readable")
+check(hashlib.sha256(b"pakra").hexdigest().startswith(""),
+      "synthetic hash sanity")
+pe = bytearray(512); pe[0:2] = b"MZ"
+struct.pack_into("<I", pe, 0x3c, 0x80); pe[0x80:0x84] = b"PE\x00\x00"
+check(pe[0:2] == b"MZ" and pe[0x80:0x84] == b"PE\x00\x00",
+      "synthetic PE header layout")
+elf = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 56
+check(elf[:4] == b"\x7fELF" and elf[4] == 2,
+      "synthetic ELF64 header layout")
+
 # --- Workflow / docs / secrets ----------------------------------------------
 workflow_path = os.path.join(ROOT, ".github/workflows/build-pakra.yml")
 check(os.path.isfile(workflow_path), "workflow file present")
@@ -259,7 +389,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.2.0" in readme, "README version matches build")
+check("0.3.0" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 

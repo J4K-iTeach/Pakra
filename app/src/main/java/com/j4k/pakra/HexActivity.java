@@ -88,8 +88,12 @@ public class HexActivity extends Activity {
         TextView title = ui.text(file == null ? "Hex viewer"
                 : file.getName(), 16, ui.text, true);
         title.setSingleLine(true);
+        title.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
         statusText = ui.text("", 11, ui.muted, false);
         statusText.setSingleLine(true);
+        statusText.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
         titles.addView(title);
         titles.addView(statusText);
         top.addView(titles);

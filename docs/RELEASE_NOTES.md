@@ -1,25 +1,122 @@
-# Pakra V0.2.0
+# Pakra V0.3.0
 
-Huge rich rebuild based on V0.1.0 feedback.
+Huge platform upgrade based on V0.2.0 feedback.
 
-- Removed the sliding category chips completely
-- Flat professional UI with no container/boxed buttons
-- Animations everywhere: drawer, bottom sheets, dialogs, staggered
-  lists, selection bar, animated storage bars, screen transitions
-- Long-press rich context menu on every file and folder
-- Real image/video thumbnails, APK icons, folder item counts,
-  breadcrumb path and storage-usage header
-- Built-in code editor with syntax highlighting, line numbers,
-  find/replace, undo/redo, wrap and font controls
-- Hex viewer/editor-lite and fullscreen image viewer with EXIF
-- ZIP, TAR, TAR.GZ, TAR.BZ2, TAR.XZ and 7Z create/extract/browse/test
-- Tools: storage analyzer, duplicate finder, large files, empty
-  folders, batch rename, checksums
-- Trash with restore, bookmarks, history, recent files
-- App manager with extract APK, dual pane, content grep search
-- Automatic coding-language icons for all major languages
-- APK info, browse, install, and zip-level inject/replace/remove
+- No three-dots button anywhere. Hold a file for its tools in a
+  compact floating panel that does not cover the file list; hold the
+  title or empty area for folder tools
+- Termux drawer entry removed. Add storage is the setup place:
+  external SD/USB, Android/data, Android/obb and any folder through
+  SAF with saved drawer entries (hold to remove)
+- External storage actually works: detected volumes plus SAF grants
+  with browse, open, copy in/out, rename and delete
+- Root actually works: real su detection, root browsing of /,
+  copy out/in, root delete/info, clear status on non-rooted phones
+- Terminal, root shell and live logcat viewer
+- FTP, SFTP and WebDAV clients; FTP server and Wi-Fi transfer
+  HTTP server; URL download manager
+- AES-256-GCM vault with password encryption and optional device lock
+- APK re-signing V1/V2/V3 with your keystore or a generated one,
+  signature certificate details, app backup with split APKs
+- PDF viewer and SQLite viewer with tables, queries and CSV export
+- File diff, split/merge, JSON/XML format/minify/validate,
+  image resize/compress/convert, device info
+- Rich About screen: big logo, feature grid, stats, credits, links
+- Complete Settings: General, Interface, File list, Editor, Archives,
+  Storage, Root, Network, Security, Maintenance, About - every row
+  functional and persisted
+- Bigger real platform engines: BouncyCastle, apksig, Commons Net,
+  JSch and Gson join Commons Compress and XZ
+- PE/EXE binary analyzer: Windows executable headers, sections,
+  entropy, imports, exports and strings (a compiled .exe contains no
+  original source code - Pakra shows its real structure, honestly)
+- ELF binary analyzer: headers, sections, symbols, imports/exports,
+  entropy and strings for Linux/Android native binaries and .so files
+- APK manifest (AXML) viewer: decoded binary AndroidManifest.xml -
+  package, permissions, components and metadata on-device
+- resources.arsc strings: extract and search compiled resource strings
+- DEX analyzer: classes, methods, fields and strings inside
+  classes.dex (analysis; DEX/Smali editing is on the roadmap)
+- Native libraries explorer: bundled .so files per ABI with sizes
+- Permissions risk report: dangerous permissions highlighted with
+  plain-language risk notes
+- Components explorer: activities, services, receivers and providers
+- APK compare: entries added/removed/changed plus version and
+  signature differences between two APKs
+- Extract resources: pull resources, assets and entries out of an APK
+- AAB / APKS / XAPK bundle browse for split-APK containers
+- Zipalign check for APK entry alignment
+- Extra toolbox: hash tool, encode/decode (Base64/hex/URL), QR
+  generator, password and UUID generator, regex tester, timestamp
+  converter, color converter and text statistics
+- Markdown preview, font viewer, audio player with metadata info,
+  and video info (resolution, codec, duration, tracks)
+- Feature roadmap published in docs/FEATURE_ROADMAP.md: Done / Next /
+  Later with effort and risk - true package clone, DEX/Smali editing,
+  arsc/manifest editing and SMB are planned there, not faked here
 
 Android 8.0 and above. Universal APK for all architectures.
+Installs over V0.2.0 with the same permanent signing.
+
+Powered by J4K iTeach, Inc.
+
+---
+
+# Pakra V0.3.0 — expansion update
+
+Same V0.3.0 release, expanded. This section supersedes the bullets
+above where they conflict (DEX is no longer analysis-only, and
+Shizuku/SMB/clone attempts are no longer roadmap-only).
+
+- Shizuku support: detection, binder/permission request, privileged
+  shell (uid 2000, or root when Shizuku was root-started) and a setup
+  guide. Root strengthened: chmod/chown, remount info, root
+  copy/move alongside browse/delete/info
+- DEX tools: classes/strings/methods, smali-like signature view,
+  pseudo-Java view, xref/find-usages, DEX search, repair and compare.
+  String replacement is exact-length only, with checksum and
+  signature fixing. Full smali instruction editing is next, not faked
+- Manifest (AXML) and resources.arsc: viewer + search, string-pool
+  value editing when the new value fits the existing length (modified
+  copy + re-sign), arsc compare, and CSV translation export/import
+- SMB client (SMB2/3 via jcifs-ng): list, download, upload, delete,
+  mkdir for Windows/NAS shares
+- Transfer queue: pause/resume/cancel, conflict policies and
+  per-transfer progress for copies, downloads and uploads
+- Media player: video/audio with playlist, seek, playback speed,
+  picture-in-picture and .srt subtitles (background audio service is
+  on the roadmap)
+- Office/EPUB preview: DOCX/XLSX/PPTX extracted text/tables and an
+  EPUB chapter reader; SVG viewer added
+- Auto-updater: GitHub release check, download and install prompt
+- Plugin API: intent discovery for third-party tools, documented in
+  docs/PLUGINS.md. Script engine: Rhino JavaScript, sandboxed to a
+  chosen folder
+- Cloud (partial): Nextcloud via WebDAV and cloud link openers;
+  OAuth sign-in for Drive/Dropbox/OneDrive is deferred to the roadmap.
+  LAN discovery scan for local-network hosts/services
+- EXE/binary analysis expanded: disassembly-lite, packer detector,
+  VirusTotal hash link, PE resource extractor, DLL dependency tree,
+  xrefs with risk summary and an exportable HTML report
+- APK advanced tools: secret/URL finder, anti-tamper/packer scan,
+  clone attempt (same-length package replacement + re-sign; may fail
+  on provider authorities/signature checks — honest partial),
+  resource shrinker report/remove-copy, project extract/rebuild and
+  APKS/XAPK split merge
+- Misc: settings export/import backup, batch rename templates with
+  history, search history, translator dictionary from CSV, SHA-256
+  speed test and a hide-tools setting
+- Archive limits stated honestly: RAR/LZH/WIM/CAB/ISO are unsupported
+  for now; native RAR extraction is on the roadmap
+- New engines: jcifs-ng, Rhino, ZXing (QR generate/scan) and the
+  Shizuku API join BouncyCastle, apksig, Commons Compress/Net, XZ,
+  JSch and Gson
+- Docs: README feature tables updated, FEATURE_ROADMAP.md corrected
+  (Done / Partial / Next / Later) and docs/MT_GAP_ANALYSIS.md added —
+  an honest capability comparison against MT Manager VIP, apktool
+  and jadx
+
+Android 8.0 and above. Universal APK for all architectures.
+Installs over previous versions with the same permanent signing.
 
 Powered by J4K iTeach, Inc.

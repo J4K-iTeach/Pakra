@@ -121,6 +121,8 @@ public class ImageViewerActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         titleText = ui.text("", 15, 0xFFFFFFFF, true);
         titleText.setSingleLine(true);
+        titleText.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
         counterText = ui.text("", 11, 0xFFCCCCCC, false);
         titles.addView(titleText);
         titles.addView(counterText);

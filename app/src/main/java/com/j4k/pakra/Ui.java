@@ -30,7 +30,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * Pakra design system V0.2.
+ * Pakra design system V0.3.
  *
  * Flat professional surfaces: no container / boxed / pill buttons anywhere.
  * Rows are icon + label with ripple and press-scale feedback only.
@@ -166,9 +166,13 @@ public final class Ui {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(18), dp(11), dp(18), dp(11));
-        row.setBackground(ripple());
-        row.setClickable(true);
-        row.setFocusable(true);
+        // Info rows (null action) are not buttons: no ripple, no
+        // click, no press animation pretending they do something.
+        if (action != null) {
+            row.setBackground(ripple());
+            row.setClickable(true);
+            row.setFocusable(true);
+        }
         if (iconRes != 0) row.addView(icon(iconRes, 24, iconTint));
         LinearLayout texts = new LinearLayout(context);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -177,10 +181,12 @@ public final class Ui {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView title = text(label, 15, text, false);
         title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(title);
         if (subtitle != null && !subtitle.isEmpty()) {
             TextView sub = text(subtitle, 12, muted, false);
             sub.setSingleLine(true);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             sub.setPadding(0, dp(2), 0, 0);
             texts.addView(sub);
         }
@@ -188,12 +194,13 @@ public final class Ui {
         if (trailing != null && !trailing.isEmpty()) {
             TextView trail = text(trailing, 12, muted, false);
             trail.setSingleLine(true);
+            trail.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(trail);
         }
         if (action != null) {
             row.setOnClickListener(v -> action.run());
+            pressable(row);
         }
-        pressable(row);
         return row;
     }
 
@@ -347,12 +354,15 @@ public final class Ui {
         if (title != null) {
             TextView titleView = text(title, 16, text, true);
             titleView.setSingleLine(true);
+            titleView.setEllipsize(
+                    android.text.TextUtils.TruncateAt.MIDDLE);
             titleView.setPadding(dp(18), 0, dp(18), 0);
             root.addView(titleView);
         }
         if (subtitle != null && !subtitle.isEmpty()) {
             TextView sub = text(subtitle, 12, muted, false);
             sub.setSingleLine(true);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             sub.setPadding(dp(18), dp(3), dp(18), dp(6));
             root.addView(sub);
         }
@@ -379,22 +389,126 @@ public final class Ui {
         return new Sheet(dialog, content);
     }
 
+
+    /**
+     * Compact floating hold-tools panel: anchored to the bottom,
+     * at most 45% of the screen tall, 94% wide, light scrim, so the
+     * file list stays visible behind it while holding a file.
+     * Scrollable inside. This is the ONLY long-press tools surface.
+     */
+    public Sheet floatingTools(Activity activity, String title,
+                               String subtitle) {
+        final Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bgDrawable = new GradientDrawable();
+        bgDrawable.setColor(surface);
+        bgDrawable.setCornerRadius(dp(22));
+        root.setBackground(bgDrawable);
+        root.setElevation(dp(12));
+        root.setPadding(0, dp(8), 0, dp(10));
+
+        View handle = new View(activity);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(muted);
+        handleBg.setCornerRadius(dp(3));
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleParams =
+                new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleParams.gravity = Gravity.CENTER_HORIZONTAL;
+        handleParams.setMargins(0, dp(2), 0, dp(8));
+        root.addView(handle, handleParams);
+
+        if (title != null) {
+            TextView titleView = text(title, 16, text, true);
+            titleView.setSingleLine(true);
+            titleView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            titleView.setPadding(dp(18), 0, dp(18), 0);
+            root.addView(titleView);
+        }
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView sub = text(subtitle, 12, muted, false);
+            sub.setSingleLine(true);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            sub.setPadding(dp(18), dp(3), dp(18), dp(6));
+            root.addView(sub);
+        }
+
+        ScrollView scroll = new ScrollView(activity);
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content);
+        int maxHeight = (int) (activity.getResources().getDisplayMetrics()
+                .heightPixels * 0.45f);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, maxHeight));
+
+        dialog.setContentView(root);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            int width = (int) (activity.getResources().getDisplayMetrics()
+                    .widthPixels * 0.94f);
+            window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            android.view.WindowManager.LayoutParams params =
+                    window.getAttributes();
+            params.y = dp(14);
+            params.dimAmount = 0.12f;
+            window.setAttributes(params);
+            window.setWindowAnimations(animations
+                    ? R.style.PakraSheetAnimation : 0);
+        }
+        dialog.setCanceledOnTouchOutside(true);
+        return new Sheet(dialog, content);
+    }
+
+    /** Compact two-column feature cell for the About screen grid. */
+    public LinearLayout featureCell(int iconRes, String label,
+                                    String subtitle) {
+        LinearLayout cell = new LinearLayout(context);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setPadding(dp(18), dp(12), dp(12), dp(12));
+        cell.addView(icon(iconRes, 26, accent));
+        TextView title = text(label, 14, text, true);
+        title.setPadding(0, dp(7), 0, 0);
+        cell.addView(title);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView sub = text(subtitle, 11, muted, false);
+            sub.setPadding(0, dp(2), 0, 0);
+            cell.addView(sub);
+        }
+        return cell;
+    }
+
     public void sheetRow(Sheet sheet, int iconRes, String label,
                          String subtitle, final Runnable action) {
+        if (action == null) {
+            // Information row: tapping must not dismiss the sheet.
+            sheet.content.addView(flatRow(iconRes, label, subtitle,
+                    null, accent, null));
+            return;
+        }
         sheet.content.addView(flatRow(iconRes, label, subtitle, null,
                 accent, () -> {
                     sheet.dismiss();
-                    if (action != null) action.run();
+                    action.run();
                 }));
     }
 
     public void sheetRowTinted(Sheet sheet, int iconRes, String label,
                                String subtitle, int tint,
                                final Runnable action) {
+        if (action == null) {
+            sheet.content.addView(flatRow(iconRes, label, subtitle,
+                    null, tint, null));
+            return;
+        }
         sheet.content.addView(flatRow(iconRes, label, subtitle, null,
                 tint, () -> {
                     sheet.dismiss();
-                    if (action != null) action.run();
+                    action.run();
                 }));
     }
 
@@ -426,7 +540,9 @@ public final class Ui {
         t.setBackground(ripple());
         t.setClickable(true);
         t.setFocusable(true);
-        t.setOnClickListener(v -> action.run());
+        t.setOnClickListener(v -> {
+            if (action != null) action.run();
+        });
         pressable(t);
         return t;
     }

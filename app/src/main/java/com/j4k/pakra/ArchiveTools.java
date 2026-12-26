@@ -10,6 +10,7 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
+import org.apache.commons.compress.compressors.gzip.GzipParameters;
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream;
 
@@ -408,16 +409,23 @@ public final class ArchiveTools {
     /** format: zip, tar, tar.gz, tar.bz2, tar.xz, 7z, gz, bz2, xz */
     public static File createArchive(List<File> sources, File dest,
                                      String format) throws IOException {
+        return createArchive(sources, dest, format, 6);
+    }
+
+    public static File createArchive(List<File> sources, File dest,
+                                     String format, int level)
+            throws IOException {
+        int clamped = Math.max(1, Math.min(9, level));
         switch (format) {
             case "zip":
-                return ZipTools.createZip(sources, dest);
+                return ZipTools.createZip(sources, dest, clamped);
             case "7z":
                 return create7z(sources, dest);
             case "tar":
             case "tar.gz":
             case "tar.bz2":
             case "tar.xz":
-                return createTar(sources, dest, format);
+                return createTar(sources, dest, format, clamped);
             case "gz":
             case "bz2":
             case "xz": {
@@ -429,7 +437,8 @@ public final class ArchiveTools {
                 }
                 try (InputStream in = new BufferedInputStream(
                         new FileInputStream(sources.get(0)));
-                     OutputStream out = singleOutput(dest, format)) {
+                     OutputStream out = singleOutput(dest, format,
+                             clamped)) {
                     copy(in, out);
                 }
                 return dest;
@@ -439,38 +448,47 @@ public final class ArchiveTools {
         }
     }
 
-    private static OutputStream singleOutput(File dest, String format)
-            throws IOException {
+    private static GzipParameters gzipParams(int level) {
+        GzipParameters params = new GzipParameters();
+        params.setCompressionLevel(level);
+        return params;
+    }
+
+    private static OutputStream singleOutput(File dest, String format,
+                                             int level) throws IOException {
         OutputStream raw = new BufferedOutputStream(new FileOutputStream(dest));
         switch (format) {
             case "gz":
-                return new GzipCompressorOutputStream(raw);
+                return new GzipCompressorOutputStream(raw,
+                        gzipParams(level));
             case "bz2":
-                return new BZip2CompressorOutputStream(raw);
+                return new BZip2CompressorOutputStream(raw, level);
             default:
-                return new XZCompressorOutputStream(raw);
+                return new XZCompressorOutputStream(raw, level);
         }
     }
 
-    private static OutputStream tarOutput(File dest, String format)
-            throws IOException {
+    private static OutputStream tarOutput(File dest, String format,
+                                          int level) throws IOException {
         OutputStream raw = new BufferedOutputStream(new FileOutputStream(dest));
         switch (format) {
             case "tar.gz":
-                return new GzipCompressorOutputStream(raw);
+                return new GzipCompressorOutputStream(raw,
+                        gzipParams(level));
             case "tar.bz2":
-                return new BZip2CompressorOutputStream(raw);
+                return new BZip2CompressorOutputStream(raw, level);
             case "tar.xz":
-                return new XZCompressorOutputStream(raw);
+                return new XZCompressorOutputStream(raw, level);
             default:
                 return raw;
         }
     }
 
-    private static File createTar(List<File> sources, File dest, String format)
+    private static File createTar(List<File> sources, File dest,
+                                  String format, int level)
             throws IOException {
-        try (TarArchiveOutputStream tar =
-                     new TarArchiveOutputStream(tarOutput(dest, format))) {
+        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(
+                tarOutput(dest, format, level))) {
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_GNU);
             Set<String> used = new HashSet<>();
             for (File source : sources) {
