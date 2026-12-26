@@ -401,14 +401,13 @@ public class ImageViewerActivity extends Activity {
                 appendExif(sb, exif, ExifInterface.TAG_F_NUMBER, "Aperture");
                 appendExif(sb, exif, ExifInterface.TAG_EXPOSURE_TIME,
                         "Exposure");
-                appendExif(sb, exif, ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
-                        "ISO");
+                appendExif(sb, exif, "ISOSpeedRatings", "ISO");
                 appendExif(sb, exif, ExifInterface.TAG_FOCAL_LENGTH,
                         "Focal length");
                 appendExif(sb, exif, ExifInterface.TAG_ORIENTATION,
                         "Orientation");
-                double[] latLong = exif.getLatLong();
-                if (latLong != null) {
+                float[] latLong = new float[2];
+                if (exif.getLatLong(latLong)) {
                     sb.append("GPS: ").append(latLong[0]).append(", ")
                             .append(latLong[1]).append('\n');
                 }

@@ -147,7 +147,7 @@ public final class ArchiveTools {
             SevenZArchiveEntry entry;
             while ((entry = sevenZ.getNextEntry()) != null) {
                 result.add(new ZipTools.EntryInfo(entry.getName(),
-                        entry.getSize(), entry.getCompressedSize(),
+                        entry.getSize(), entry.getSize(),
                         entry.isDirectory()));
             }
         }
