@@ -898,7 +898,7 @@ public final class OfficeEpub {
      */
     private static XmlPullParser newParser()
             throws XmlPullParserException {
-        final XmlPullParser parser;
+        XmlPullParser parser;
         try {
             final XmlPullParserFactory factory =
                     XmlPullParserFactory.newInstance();
