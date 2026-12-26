@@ -1,0 +1,29 @@
+# Build output
+.gradle/
+build/
+app/build/
+dist/
+*.apk
+*.aab
+
+# Generated launcher icons (tools/gen_icons.py, from docs/pakra-logo.png)
+app/src/main/res/drawable-nodpi/ic_launcher_foreground.png
+app/src/main/res/drawable-nodpi/ic_launcher_monochrome.png
+app/src/main/res/mipmap-*/ic_launcher.png
+app/src/main/res/mipmap-*/ic_launcher_round.png
+
+# Secrets and signing - never commit
+*.keystore
+*.jks
+*.p12
+keystore.properties
+local.properties
+.env
+*.env
+secrets/
+private/
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store

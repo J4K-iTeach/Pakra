@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Chrome colors are applied in code so light/dark share one layout
+         and the same Pakra red. This theme only removes the action bar
+         and sets a sane window background before first draw. -->
+    <style name="Theme.Pakra" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF9EE</item>
+        <item name="android:colorAccent">#B31217</item>
+        <item name="android:statusBarColor">#FFF3D6</item>
+        <item name="android:navigationBarColor">#FFF3D6</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
