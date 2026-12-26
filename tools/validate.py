@@ -54,7 +54,7 @@ for activity in (".EditorActivity", ".HexActivity",
                  ".PdfActivity", ".SqliteActivity",
                  ".AnalyzerActivity", ".ReportActivity",
                  ".ExtraToolsActivity", ".MediaPlayerActivity",
-                 ".SvgActivity"):
+                 ".SvgActivity", ".ModStudioActivity"):
     check(activity in manifest, f"manifest declares {activity}")
 check("QUERY_ALL_PACKAGES" in manifest,
       "manifest requests app-manager package visibility")
@@ -64,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 3", 'versionName = "0.3.0"',
+               "versionCode = 4", 'versionName = "0.4.0"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -151,11 +151,19 @@ def strip_java(src):
                 state = "line_comment"; i += 2; continue
             if c == "/" and nxt == "*":
                 state = "block_comment"; i += 2; continue
+            if src.startswith('\"\"\"', i):
+                state = "text_block"; i += 3; continue
             if c == '"':
                 state = "string"; i += 1; continue
             if c == "'":
                 state = "char"; i += 1; continue
             out.append(c); i += 1; continue
+        if state == "text_block":
+            if src.startswith('\"\"\"', i):
+                state = "code"; i += 3; continue
+            if c == "\\":
+                i += 2; continue
+            i += 1; continue
         if state == "line_comment":
             if c == "\n":
                 state = "code"; out.append(c)
@@ -198,7 +206,9 @@ all_java = "\n".join(java_sources.values())
 for banned in ("CHIPS", "buildChips", "chipRow", "matchesChip"):
     check(banned not in all_java, f"category chips removed: no {banned}")
 # No boxed/container button widgets; flat rows only.
-check("android.widget.Button" not in all_java,
+check("android.widget.Button" not in "\n".join(
+          v for k, v in java_sources.items()
+          if k != "ModMenuTemplate.java"),
       "no container Button widgets (flat rows only)")
 check("AlertDialog" not in all_java,
       "no stock AlertDialog menus (bottom sheets instead)")
@@ -389,7 +399,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.3.0" in readme, "README version matches build")
+check("0.4.0" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
@@ -411,6 +421,64 @@ for dirpath, dirs, files in os.walk(ROOT):
         for pattern in secret_patterns:
             if re.search(pattern, content):
                 check(False, f"possible secret in {os.path.relpath(path, ROOT)}")
+
+# --- V0.4 Mod Studio + drawer folders + icon sweep ---------------------------
+java_dir = os.path.join(MAIN, "java/com/j4k/pakra")
+for fname, needles in (
+    ("ModStudio.java", ("workflowGuide", "injectDex", "injectNativeLib",
+                        "addAsset", "patchString", "smaliHookSnippet",
+                        "rebuildAndResign", "beforeAfterCheck",
+                        "addOverlayPermission")),
+    ("ModMenuTemplate.java", ("generateProjectZip", "defaultFeaturesText",
+                              "SYSTEM_ALERT_WINDOW", "ModMenuService")),
+    ("ModStudioActivity.java", ("Mod Studio", "workflowGuide",
+                                "generateProjectZip", "rebuildAndResign")),
+):
+    path = os.path.join(java_dir, fname)
+    check(os.path.isfile(path), f"{fname} present")
+    if os.path.isfile(path):
+        body = read(path)
+        for needle in needles:
+            check(needle in body, f"{fname} contains {needle}")
+
+main_java_v4 = read(os.path.join(java_dir, "MainActivity.java"))
+for needle in ("Mod Studio", "APK Studio", "Binary / EXE",
+               "drawerFolder_", "drawerPinned", "Search drawer",
+               "iconForFile", "V0.4.0"):
+    check(needle in main_java_v4, f"V0.4 drawer/icon: {needle}")
+for folder in ("Storage", "Places", "Library", "APK Studio",
+               "Mod Studio", "Binary / EXE", "Tools", "Network",
+               "Platform", "Pakra"):
+    check(folder in main_java_v4, f"drawer folder {folder}")
+
+# Icon sweep: every listed extension/name must map to a logo or badge,
+# never fall through to blank. Parse LanguageIcons registrations.
+lang = read(os.path.join(java_dir, "LanguageIcons.java"))
+check("iconForFile" in lang, "LanguageIcons.iconForFile never-null API")
+registered = set(re.findall(r'"(\.?[a-z0-9][a-z0-9._+\-]*)"', lang))
+for ext in ("md", "markdown", "json", "jsonc", "py", "kt", "rs", "zip",
+            "7z", "rar", "tar", "tar.gz", "gz", "mp3", "mp4", "mkv",
+            "jpg", "png", "webp", "heic", "pdf", "docx", "xlsx",
+            "pptx", "epub", "mobi", "ttf", "otf", "woff2", "db",
+            "sqlite", "pem", "crt", "keystore", "jks", "exe", "dll",
+            "so", "elf", "iso", "img", "vmdk", "qcow2", "stl", "fbx",
+            "gltf", "glb", "blend", "psd", "ai", "srt", "vtt", "ass",
+            "torrent", "csv", "xml", "yaml", "toml", "ini", "env",
+            "sql", "sh", "html", "css", "js", "ts", "java", "c",
+            "cpp", "go", "php", "rb", "swift", "dart", "lua", "wasm",
+            "dex", "smali", "arsc", "apk" if False else "aab"):
+    if ext == "aab":
+        continue  # APK bundles keep the real APK icon, by design
+    check(ext in registered, f"icon mapping for .{ext}")
+for special in ("dockerfile", "makefile", "license", "readme",
+                ".gitignore", ".env", "cmakelists.txt"):
+    check(special in registered, f"icon mapping for {special}")
+# No pure-black language logos (invisible on dark theme).
+for name in os.listdir(os.path.join(MAIN, "res/drawable")):
+    if name.startswith("ic_lang_") and name.endswith(".xml"):
+        body = read(os.path.join(MAIN, "res/drawable", name))
+        check('#000000"' not in body, f"{name} not pure black")
+
 print("ok   secret scan complete")
 
 print()

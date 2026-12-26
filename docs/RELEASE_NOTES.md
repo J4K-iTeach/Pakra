@@ -1,3 +1,33 @@
+# Pakra V0.4.0
+
+Mod Studio + clean drawer + icon fix, based on V0.3.0 feedback.
+
+- **Mod Studio** for modders/ethical hackers (apps you own or have
+  permission to modify): guided workflow (analyze -> find
+  class/method/strings -> patch -> inject dex/.so/assets -> overlay
+  mod menu -> rebuild -> re-sign -> install/test), class/method
+  finder + xref, inject dex (next classesN.dex) / native .so per ABI /
+  assets / any entry, exact-length string patcher across DEX and
+  manifest/ARSC pools, smali hook snippet generator with registers
+  explained, overlay mod-menu project generator (complete compilable
+  Android project zip: floating icon, collapsible menu,
+  toggles/sliders/buttons, SharedPreferences), rebuild + re-sign
+  pipeline, before/after signature + anti-tamper check. Honest:
+  modified APKs need re-signing, some apps detect tampering, overlay
+  permission insertion into binary AXML is not faked (exact snippet +
+  working routes given). No license/DRM/payment bypass tools
+- **Clean left drawer**: collapsible folders in order (Pinned,
+  Storage, Places, Library, APK Studio, Mod Studio, Binary / EXE,
+  Tools, Network, Platform, Pakra), folder icons, animated
+  expand/collapse with remembered state, drawer search, hold any row
+  to pin/unpin favorites
+- **File-format icons fixed**: .md/.json and 8 other logos were pure
+  black and invisible on dark theme; 33 logos recolored visible on
+  both themes. Extension sweep 430 -> 816, special filenames
+  103 -> 163, double extensions (.tar.gz), dotfiles and
+  no-extension names (Dockerfile, Makefile, LICENSE, README) all get
+  a proper logo or colored badge - never blank
+
 # Pakra V0.3.0
 
 Huge platform upgrade based on V0.2.0 feedback.

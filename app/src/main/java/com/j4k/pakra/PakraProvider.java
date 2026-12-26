@@ -102,6 +102,9 @@ public class PakraProvider extends ContentProvider {
             case "apk":
                 return "application/vnd.android.package-archive";
             case "zip":
+            case "tar.gz": case "tar.bz2": case "tar.xz":
+            case "tar.zst":
+                return "application/x-tar";
             case "jar":
                 return "application/zip";
             case "md":

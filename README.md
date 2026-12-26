@@ -8,7 +8,7 @@
 
 **Hold any file. Every tool is there. No three-dots button anywhere.**
 
-[![Version](https://img.shields.io/badge/version-0.3.0-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Version](https://img.shields.io/badge/version-0.4.0-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/J4K-iTeach/Pakra?label=release&style=for-the-badge&color=7C2D12)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
@@ -21,7 +21,7 @@
 
 <br>
 
-[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.3.0%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.4.0%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 
 **[⬇ Download the latest Pakra APK](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)** · Android 8.0+ · Universal APK for all architectures · Installs over previous versions (same permanent signing)
 
@@ -47,7 +47,7 @@ folder tools.
 > **Honest by design.** Pakra analyzes what is really inside a file. A
 > compiled `.exe` does not contain its original source code, so Pakra
 > shows headers, sections, imports, exports, entropy and strings — it
-> does not pretend to recover source. Some V0.3.0 tools are real but
+> does not pretend to recover source. Some tools are real but
 > deliberately partial, and say so in the app: DEX string replacement
 > is exact-length only, manifest/ARSC value edits must fit the
 > existing string pool, and the clone tool is a same-length package
@@ -77,7 +77,8 @@ folder tools.
 | <img src="https://cdn.simpleicons.org/magisk/00AF9C" width="20" alt="Shizuku"> | **Shizuku support** | Shizuku detection, binder and permission request, privileged shell (uid 2000, or root when Shizuku itself was root-started) and a step-by-step setup guide — elevated access without full root |
 | <img src="https://cdn.simpleicons.org/syncthing/0891D1" width="20" alt="Transfer queue"> | **Transfer queue** | Queued copies and moves with pause/resume/cancel, per-transfer progress and conflict policies (skip, replace, rename) |
 | <img src="https://cdn.simpleicons.org/fdroid/1976D2" width="20" alt="Add storage"> | **Add storage setup** | One setup place: external, `Android/data`, `Android/obb`, any folder, root, Shizuku, FTP, SFTP, WebDAV and SMB — no dead drawer entries |
-| <img src="https://cdn.simpleicons.org/materialdesignicons/2196F3" width="20" alt="Settings"> | **Complete Settings** | General, Interface, File list, Editor, Archives, Storage, Root, Network, Security, Maintenance and About — every row functional and persisted, including a hide-tools option and settings export/import backup |
+| <img src="https://cdn.simpleicons.org/materialdesignicons/2196F3" width="20" alt="Settings"> | <img src="https://cdn.simpleicons.org/files/EF4444" width="20" alt="Drawer folders"> | **Clean drawer folders** | Collapsible folder sections (Storage, Places, Library, APK Studio, Mod Studio, Binary/EXE, Tools, Network, Platform, Pakra) with animated expand/collapse, remembered state, drawer search, and hold-to-pin favorites |
+| **Complete Settings** | General, Interface, File list, Editor, Archives, Storage, Root, Network, Security, Maintenance and About — every row functional and persisted, including a hide-tools option and settings export/import backup |
 | <img src="https://cdn.simpleicons.org/notion/000000" width="20" alt="About"> | **Rich About screen** | Big logo, feature grid, stats, credits and links — no plain-text About page |
 | <img src="https://cdn.simpleicons.org/obsidian/7C3AED" width="20" alt="Themes"> | **Dark & light themes** | Same layout in both themes, only colors change |
 
@@ -133,6 +134,24 @@ folder tools.
 | <img src="https://cdn.simpleicons.org/files/7C2D12" width="20" alt="PE resource extractor"> | **PE resource extractor** | Extract icons, dialogs, strings and other resources embedded in a PE file |
 | <img src="https://cdn.simpleicons.org/git/F05032" width="20" alt="DLL dependency tree"> | **DLL dependency tree** | See which DLLs an executable depends on, as a tree |
 | <img src="https://cdn.simpleicons.org/markdown/000000" width="20" alt="Binary HTML report"> | **Binary HTML report** | Export a shareable HTML analysis report for an EXE/DLL/ELF file |
+
+### 🕹️ Mod Studio (V0.4.0)
+
+Built for modders and ethical hackers working on apps they own or have
+permission to modify. Modified APKs must be re-signed, and some apps
+detect tampering — Pakra says so plainly and never fakes a result.
+No license, DRM or payment bypass tools.
+
+| Icon | Feature | Details |
+| :---: | --- | --- |
+| <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="Mod workflow"> | **Guided modding workflow** | Analyze APK → find target class/method/strings → patch → inject dex/.so/assets → add overlay mod menu → rebuild → re-sign → install/test, explained step by step in the app |
+| <img src="https://cdn.simpleicons.org/elasticsearch/005571" width="20" alt="Class finder"> | **Class / method finder + xref** | DEX search and cross-references to locate the exact class and method to hook |
+| <img src="https://cdn.simpleicons.org/files/7C2D12" width="20" alt="Inject"> | **Inject dex / .so / assets / any file** | Next `classesN.dex` naming, `lib/<abi>/` native injection with ELF check, `assets/` injection, arbitrary entry injection into a modified copy (old signatures stripped) |
+| <img src="https://cdn.simpleicons.org/xml/005FAD" width="20" alt="String patcher"> | **String patcher** | Exact-length string replacement across DEX + manifest/ARSC pools with per-entry report |
+| <img src="https://cdn.simpleicons.org/openjdk/ED8B00" width="20" alt="Smali hook"> | **Smali hook snippet generator** | entry-log / return-true / return-false / return-int / call-static templates with registers explained |
+| <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="Mod menu template"> | **Overlay mod-menu project generator** | Complete compilable Android project zip: floating draggable icon, collapsible menu, toggles/sliders/buttons, SharedPreferences, feature config you edit |
+| <img src="https://cdn.simpleicons.org/openssl/721412" width="20" alt="Rebuild resign"> | **Rebuild + re-sign pipeline** | One flow: verify, generate keystore, V1/V2/V3 sign, before/after signature + anti-tamper check |
+| <img src="https://cdn.simpleicons.org/bitwarden/175DDC" width="20" alt="Overlay permission"> | **Overlay permission check** | Reports `SYSTEM_ALERT_WINDOW` status honestly; binary-AXML insertion is not faked — Pakra gives the exact manifest snippet and working routes |
 
 ### 🗜️ Archives
 
@@ -206,7 +225,7 @@ folder tools.
 
 Every coding file shows its real language logo automatically — `.py`
 shows Python, `.kt` shows Kotlin, `.rs` shows Rust — across more than
-400 detected extensions, with real logos for the languages below and
+800 detected extensions and 160+ special filenames, with real logos for the languages below and
 more.
 
 <div align="center">

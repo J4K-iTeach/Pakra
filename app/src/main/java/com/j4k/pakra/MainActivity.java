@@ -1,6 +1,9 @@
 package com.j4k.pakra;
 
 import android.Manifest;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
@@ -24,11 +27,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
@@ -149,6 +156,10 @@ public class MainActivity extends Activity {
     private ImageButton fab;
     private FrameLayout drawerScrim;
     private LinearLayout drawerPanel;
+    private ScrollView drawerScroll;
+    private LinearLayout drawerListArea;
+    private EditText drawerSearchInput;
+    private List<DrawerItem> drawerItems = new ArrayList<>();
     private FrameLayout overlayHolder;
     private final List<Runnable> overlayBackStack = new ArrayList<>();
     private boolean animateNextLoad = true;
@@ -974,8 +985,9 @@ public class MainActivity extends Activity {
                 return thumb;
             }
         }
-        LanguageIcons.Badge badge = item.dir ? null
-                : LanguageIcons.forFile(displayName);
+        LanguageIcons.Badge badge = item.dir
+                || "APK".equals(category(displayName)) ? null
+                : LanguageIcons.iconForFile(displayName);
         if (badge != null && badge.drawable != 0) {
             ImageView icon = new ImageView(this);
             icon.setImageResource(badge.drawable);
@@ -1071,6 +1083,8 @@ public class MainActivity extends Activity {
                 return "APK";
             case "zip": case "7z": case "rar": case "tar": case "gz":
             case "bz2": case "xz": case "zst": case "tgz": case "jar":
+            case "tar.gz": case "tar.bz2": case "tar.xz":
+            case "tar.zst": case "tar.lz4": case "tar.lzma":
             case "war":
                 return "Archive";
             case "mp3": case "wav": case "flac": case "ogg": case "m4a":
@@ -1313,7 +1327,7 @@ public class MainActivity extends Activity {
         updateBottomBar();
     }
 
-    // ---- drawer (animated, flat rows, storage bar) --------------------------------
+    // ---- drawer (collapsible folders, search, pinned, storage bar) -------------
 
     private void openDrawer() {
         buildDrawer();
@@ -1321,34 +1335,592 @@ public class MainActivity extends Activity {
     }
 
     private void closeDrawer() {
+        hideDrawerKeyboard();
         if (drawerPanel.getVisibility() == View.VISIBLE) {
             ui.animateDrawerOut(drawerPanel, drawerScrim, ui.dp(310));
         }
     }
 
-    private View drawerRow(int iconRes, String label, String sub,
-                           Runnable action) {
-        return ui.flatRow(iconRes, label, sub, null, ui.accent, () -> {
-            closeDrawer();
-            action.run();
-        });
+    private void hideDrawerKeyboard() {
+        View focus = getCurrentFocus();
+        if (focus == null) return;
+        InputMethodManager imm = (InputMethodManager)
+                getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+        }
     }
 
-    /** Drawer row with hold action (remove saved storage). */
-    private View drawerRowHold(int iconRes, String label, String sub,
-                               Runnable action, Runnable holdAction) {
-        View row = drawerRow(iconRes, label, sub, action);
+    // Drawer folders, in exact display order. "Pinned" is rendered
+    // before these, only when at least one row is pinned.
+    private static final String[] DRAWER_FOLDERS = {
+            "Storage", "Places", "Library", "APK Studio", "Mod Studio",
+            "Binary / EXE", "Tools", "Network", "Platform", "Pakra"
+    };
+
+    /** One drawer row. pinKey is the label stored in drawerPinned;
+     *  it only differs from label for rows whose label changes state
+     *  (Dual pane on/off), so a pin survives the label flipping. */
+    private static final class DrawerItem {
+        final String folder;
+        final int iconRes;
+        final String label;
+        final String sub;
+        final String pinKey;
+        final boolean pinnable;
+        final Runnable action;
+        final Runnable holdAction;
+
+        DrawerItem(String folder, int iconRes, String label, String sub,
+                   Runnable action) {
+            this(folder, iconRes, label, sub, label, true, action, null);
+        }
+
+        DrawerItem(String folder, int iconRes, String label, String sub,
+                   String pinKey, boolean pinnable, Runnable action,
+                   Runnable holdAction) {
+            this.folder = folder;
+            this.iconRes = iconRes;
+            this.label = label;
+            this.sub = sub == null ? "" : sub;
+            this.pinKey = pinKey;
+            this.pinnable = pinnable;
+            this.action = action;
+            this.holdAction = holdAction;
+        }
+    }
+
+    private boolean drawerFolderDefaultExpanded(String folder) {
+        return "Pinned".equals(folder) || "Storage".equals(folder)
+                || "APK Studio".equals(folder)
+                || "Mod Studio".equals(folder);
+    }
+
+    private boolean drawerFolderExpanded(String folder) {
+        return prefs.getBoolean("drawerFolder_" + folder,
+                drawerFolderDefaultExpanded(folder));
+    }
+
+    private Set<String> drawerPinnedLabels() {
+        return new LinkedHashSet<>(prefs.getStringSet("drawerPinned",
+                Collections.<String>emptySet()));
+    }
+
+    /** Hold a row to pin/unpin it. Saved-storage rows never reach
+     *  here: their hold action (remove) takes precedence. */
+    private void toggleDrawerPin(DrawerItem item) {
+        Set<String> pinned = drawerPinnedLabels();
+        boolean nowPinned;
+        if (pinned.contains(item.pinKey)) {
+            pinned.remove(item.pinKey);
+            nowPinned = false;
+        } else {
+            pinned.add(item.pinKey);
+            nowPinned = true;
+        }
+        prefs.edit().putStringSet("drawerPinned", pinned).apply();
+        toast((nowPinned ? "Pinned: " : "Unpinned: ") + item.label);
+        refreshDrawerList();
+    }
+
+    private String currentDrawerQuery() {
+        return drawerSearchInput == null ? ""
+                : drawerSearchInput.getText().toString();
+    }
+
+    /** Re-collect rows (fresh counts/status) and re-render only the
+     *  list area, keeping the search text, folder states and scroll
+     *  position. Brand and storage bar are untouched. */
+    private void refreshDrawerList() {
+        final int scrollY = drawerScroll == null
+                ? 0 : drawerScroll.getScrollY();
+        drawerItems = collectDrawerItems();
+        renderDrawerList(currentDrawerQuery(), false);
+        if (drawerScroll != null) {
+            drawerScroll.post(() -> drawerScroll.scrollTo(0, scrollY));
+        }
+    }
+
+    private View drawerItemRow(final DrawerItem item, String displaySub) {
+        View row = ui.flatRow(item.iconRes, item.label, displaySub, null,
+                ui.accent, () -> {
+                    closeDrawer();
+                    item.action.run();
+                });
         row.setOnLongClickListener(v -> {
             if (haptics) ui.haptic(v);
-            holdAction.run();
+            if (item.holdAction != null) {
+                item.holdAction.run();
+            } else if (item.pinnable) {
+                toggleDrawerPin(item);
+            }
             return true;
         });
         return row;
     }
 
+    /** Smooth expand/collapse: height + fade, chevron handled by the
+     *  header. Rapid re-taps cancel the running animation safely. */
+    private void animateDrawerFolder(final LinearLayout body,
+                                     boolean expand) {
+        Object running = body.getTag();
+        if (!ui.animations) {
+            body.setTag(null);
+            if (running instanceof ValueAnimator) {
+                ((ValueAnimator) running).cancel();
+            }
+            body.setAlpha(1f);
+            LinearLayout.LayoutParams params =
+                    (LinearLayout.LayoutParams) body.getLayoutParams();
+            if (params != null) {
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                body.setLayoutParams(params);
+            }
+            body.setVisibility(expand ? View.VISIBLE : View.GONE);
+            return;
+        }
+        final int startHeight = body.getVisibility() == View.VISIBLE
+                ? body.getHeight() : 0;
+        final int targetHeight;
+        if (expand) {
+            View parent = (View) body.getParent();
+            int width = parent == null ? 0 : parent.getWidth();
+            int widthSpec = width > 0
+                    ? View.MeasureSpec.makeMeasureSpec(
+                            width, View.MeasureSpec.EXACTLY)
+                    : View.MeasureSpec.makeMeasureSpec(
+                            0, View.MeasureSpec.UNSPECIFIED);
+            body.measure(widthSpec, View.MeasureSpec.makeMeasureSpec(
+                    0, View.MeasureSpec.UNSPECIFIED));
+            targetHeight = body.getMeasuredHeight();
+            body.setVisibility(View.VISIBLE);
+        } else {
+            targetHeight = 0;
+        }
+        if (expand && startHeight == 0) body.setAlpha(0f);
+        final float startAlpha = body.getAlpha();
+        final float targetAlpha = expand ? 1f : 0f;
+        final LinearLayout.LayoutParams params =
+                (LinearLayout.LayoutParams) body.getLayoutParams();
+        params.height = startHeight;
+        body.setLayoutParams(params);
+        final ValueAnimator animator =
+                ValueAnimator.ofInt(startHeight, targetHeight);
+        animator.setDuration(240);
+        animator.setInterpolator(new DecelerateInterpolator(1.6f));
+        animator.addUpdateListener(animation -> {
+            params.height = (Integer) animation.getAnimatedValue();
+            body.setLayoutParams(params);
+            float fraction = animation.getAnimatedFraction();
+            body.setAlpha(startAlpha
+                    + (targetAlpha - startAlpha) * fraction);
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                // A newer toggle already took over; leave it alone.
+                if (body.getTag() != animator) return;
+                body.setTag(null);
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                body.setLayoutParams(params);
+                body.setAlpha(1f);
+                body.setVisibility(expand ? View.VISIBLE : View.GONE);
+            }
+        });
+        body.setTag(animator);
+        if (running instanceof ValueAnimator) {
+            ((ValueAnimator) running).cancel();
+        }
+        animator.start();
+    }
+
+    /** One collapsible folder: flat header (folder icon, name, item
+     *  count, chevron) over its indented flat rows. No containers,
+     *  no chips, no three-dots. */
+    private View drawerFolderBlock(final String folder,
+                                   List<DrawerItem> rows) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+
+        final boolean[] expanded = {drawerFolderExpanded(folder)};
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(ui.dp(18), ui.dp(13), ui.dp(18), ui.dp(13));
+        header.setBackground(ui.ripple());
+        header.setClickable(true);
+        header.setFocusable(true);
+        header.setContentDescription(folder
+                + (expanded[0] ? ", expanded" : ", collapsed"));
+
+        final ImageView folderIcon = ui.icon(
+                expanded[0] ? R.drawable.ic_folder_open
+                        : R.drawable.ic_folder,
+                24, ui.accent);
+        header.addView(folderIcon);
+
+        TextView name = ui.text(folder, 15, ui.text, true);
+        name.setSingleLine(true);
+        name.setPadding(ui.dp(14), 0, 0, 0);
+        name.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        header.addView(name);
+
+        TextView count = ui.text(String.valueOf(rows.size()), 12,
+                ui.muted, false);
+        count.setPadding(0, 0, ui.dp(8), 0);
+        header.addView(count);
+
+        final ImageView chevron = ui.icon(R.drawable.ic_expand_more, 22,
+                ui.muted);
+        chevron.setRotation(expanded[0] ? 0f : -90f);
+        header.addView(chevron);
+        block.addView(header);
+
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(ui.dp(10), 0, 0, ui.dp(4));
+        for (DrawerItem item : rows) {
+            body.addView(drawerItemRow(item, item.sub));
+        }
+        body.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
+        block.addView(body);
+
+        View divider = ui.divider();
+        LinearLayout.LayoutParams dividerParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        dividerParams.setMargins(ui.dp(18), ui.dp(2), ui.dp(18), 0);
+        divider.setLayoutParams(dividerParams);
+        block.addView(divider);
+
+        header.setOnClickListener(v -> {
+            expanded[0] = !expanded[0];
+            prefs.edit().putBoolean("drawerFolder_" + folder,
+                    expanded[0]).apply();
+            folderIcon.setImageResource(expanded[0]
+                    ? R.drawable.ic_folder_open : R.drawable.ic_folder);
+            header.setContentDescription(folder
+                    + (expanded[0] ? ", expanded" : ", collapsed"));
+            float rotation = expanded[0] ? 0f : -90f;
+            if (ui.animations) {
+                chevron.animate().rotation(rotation)
+                        .setDuration(240)
+                        .setInterpolator(new DecelerateInterpolator(1.6f))
+                        .start();
+            } else {
+                chevron.setRotation(rotation);
+            }
+            animateDrawerFolder(body, expanded[0]);
+        });
+        return block;
+    }
+
+    /** Render the list area only: folders when the search is empty,
+     *  flat matching rows across all folders while searching. */
+    private void renderDrawerList(String query, boolean animateIn) {
+        if (drawerListArea == null) return;
+        drawerListArea.removeAllViews();
+        String needle = query == null ? ""
+                : query.trim().toLowerCase(Locale.ROOT);
+        if (!needle.isEmpty()) {
+            int shown = 0;
+            for (DrawerItem item : drawerItems) {
+                if (!item.label.toLowerCase(Locale.ROOT).contains(needle)
+                        && !item.sub.toLowerCase(Locale.ROOT)
+                                .contains(needle)
+                        && !item.folder.toLowerCase(Locale.ROOT)
+                                .contains(needle)
+                        && !item.pinKey.toLowerCase(Locale.ROOT)
+                                .contains(needle)) {
+                    continue;
+                }
+                String displaySub = item.sub.isEmpty() ? item.folder
+                        : item.folder + " - " + item.sub;
+                drawerListArea.addView(drawerItemRow(item, displaySub));
+                shown++;
+            }
+            if (shown == 0) {
+                drawerListArea.addView(ui.flatRow(R.drawable.ic_search,
+                        "No matches", "Try a shorter search", null,
+                        ui.accent, null));
+            }
+            if (drawerScroll != null) {
+                drawerScroll.post(() -> drawerScroll.scrollTo(0, 0));
+            }
+            return;
+        }
+
+        int blockIndex = 0;
+        Set<String> pinned = drawerPinnedLabels();
+        if (!pinned.isEmpty()) {
+            List<DrawerItem> pinnedRows = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            for (DrawerItem item : drawerItems) {
+                if (item.pinnable && pinned.contains(item.pinKey)
+                        && seen.add(item.pinKey)) {
+                    pinnedRows.add(item);
+                }
+            }
+            if (!pinnedRows.isEmpty()) {
+                View block = drawerFolderBlock("Pinned", pinnedRows);
+                drawerListArea.addView(block);
+                if (animateIn) {
+                    ui.fadeSlideIn(block, 40L + blockIndex * 35L);
+                }
+                blockIndex++;
+            }
+        }
+        for (String folder : DRAWER_FOLDERS) {
+            List<DrawerItem> rows = new ArrayList<>();
+            for (DrawerItem item : drawerItems) {
+                if (folder.equals(item.folder)) rows.add(item);
+            }
+            if (rows.isEmpty()) continue;
+            View block = drawerFolderBlock(folder, rows);
+            drawerListArea.addView(block);
+            if (animateIn) {
+                ui.fadeSlideIn(block, 40L + blockIndex * 35L);
+            }
+            blockIndex++;
+        }
+    }
+
+    private void openModStudio(String section) {
+        Intent intent = new Intent(this, ModStudioActivity.class);
+        intent.putExtra("section", section);
+        startActivity(intent);
+    }
+
+    /** Every drawer row, in folder order, with dynamic subtitles
+     *  (counts, root status, running servers, dual pane state)
+     *  computed fresh at build time. */
+    private List<DrawerItem> collectDrawerItems() {
+        List<DrawerItem> items = new ArrayList<>();
+        File internal = Environment.getExternalStorageDirectory();
+
+        // Storage
+        items.add(new DrawerItem("Storage", R.drawable.ic_storage,
+                "Internal Storage", storageInfo(internal),
+                () -> goTo(internal)));
+        items.add(new DrawerItem("Storage", R.drawable.ic_sd,
+                "External storage", "SD card and USB volumes",
+                this::showExternalStorage));
+        items.add(new DrawerItem("Storage", R.drawable.ic_root, "Root",
+                prefs.getBoolean("rootGranted", false)
+                        ? "Root granted - browse /"
+                        : "Check root access and browse /",
+                this::showRootScreen));
+        for (SafStorage.Saved saved : SafStorage.saved(this)) {
+            final SafStorage.Saved entry = saved;
+            // Saved storage: hold removes it, never pins it.
+            items.add(new DrawerItem("Storage", R.drawable.ic_sd,
+                    entry.label, "Saved storage - hold to remove",
+                    entry.label, false,
+                    () -> showSafScreen(entry.label, entry.treeUri,
+                            SafStorage.rootDocumentId(entry.treeUri)),
+                    () -> confirmDialog("Remove storage?",
+                            entry.label + " will be removed from Pakra. "
+                                    + "Files stay untouched.",
+                            "Remove", () -> {
+                                SafStorage.remove(this, entry.treeUri);
+                                toast("Storage removed");
+                                refreshDrawerList();
+                            })));
+        }
+        items.add(new DrawerItem("Storage", R.drawable.ic_root, "Shizuku",
+                "Privileged shell, Android/data without SAF",
+                this::showShizukuScreen));
+        items.add(new DrawerItem("Storage", R.drawable.ic_server,
+                "SMB / Windows share", "SMB2/SMB3 network folders",
+                this::promptSmb));
+        items.add(new DrawerItem("Storage", R.drawable.ic_cloud,
+                "Nextcloud / cloud",
+                "Nextcloud WebDAV and cloud guide",
+                this::showCloudScreen));
+        items.add(new DrawerItem("Storage", R.drawable.ic_plus,
+                "Add storage",
+                "External, Android/data, obb, FTP, SFTP, WebDAV, SMB",
+                this::showAddStorage));
+
+        // Places
+        Object[][] places = {
+                {R.drawable.ic_camera, "DCIM", "DCIM"},
+                {R.drawable.ic_downloads, "Downloads", "Download"},
+                {R.drawable.ic_movies, "Movies", "Movies"},
+                {R.drawable.ic_music, "Music", "Music"},
+                {R.drawable.ic_pictures, "Pictures", "Pictures"},
+                {R.drawable.ic_screenshots, "Screenshots",
+                        "Pictures/Screenshots"},
+        };
+        for (Object[] place : places) {
+            final int iconRes = (Integer) place[0];
+            final String label = (String) place[1];
+            final File dir = new File(internal, (String) place[2]);
+            items.add(new DrawerItem("Places", iconRes, label,
+                    dir.getAbsolutePath(), () -> goTo(dir)));
+        }
+
+        // Library
+        items.add(new DrawerItem("Library", R.drawable.ic_bookmarks,
+                "Bookmarks", FileOps.bookmarks(this).size() + " saved",
+                this::showBookmarksScreen));
+        items.add(new DrawerItem("Library", R.drawable.ic_recent,
+                "Recent files", "", this::showRecentScreen));
+        items.add(new DrawerItem("Library", R.drawable.ic_history,
+                "History", "", this::showHistoryScreen));
+        items.add(new DrawerItem("Library", R.drawable.ic_search,
+                "Search history",
+                MiscAdvanced.searchHistory(this).size() + " searches",
+                this::showSearchHistoryScreen));
+        items.add(new DrawerItem("Library", R.drawable.ic_trash_bin,
+                "Trash", FileOps.trashItems().size() + " items",
+                this::showTrashScreen));
+
+        // APK Studio
+        items.add(new DrawerItem("APK Studio", R.drawable.ic_apps,
+                "App manager", "Installed apps, extract APK",
+                this::showAppManagerScreen));
+        items.add(new DrawerItem("APK Studio", R.drawable.ic_apk,
+                "APK tools",
+                "Pick an APK: manifest, DEX, clone, compare, re-sign",
+                this::showApkToolsHint));
+        items.add(new DrawerItem("APK Studio", R.drawable.ic_archive,
+                "Bundle / splits",
+                "Pick AAB, APKS, XAPK or APKM to inspect and merge",
+                this::showBundleHint));
+
+        // Mod Studio
+        items.add(new DrawerItem("Mod Studio", R.drawable.ic_tools,
+                "Mod Studio", "Mod menus, templates and workflow",
+                () -> openModStudio("home")));
+        items.add(new DrawerItem("Mod Studio", R.drawable.ic_code,
+                "Mod menu template", "Ready mod menu template",
+                () -> openModStudio("template")));
+        items.add(new DrawerItem("Mod Studio", R.drawable.ic_list,
+                "Modding workflow", "Step-by-step modding workflow",
+                () -> openModStudio("workflow")));
+        items.add(new DrawerItem("Mod Studio", R.drawable.ic_apk,
+                "APK tools",
+                "Pick an APK: manifest, DEX, clone, compare, re-sign",
+                this::showApkToolsHint));
+
+        // Binary / EXE
+        items.add(new DrawerItem("Binary / EXE", R.drawable.ic_hex,
+                "EXE / ELF analyzer",
+                "Pick an EXE, DLL or SO: headers, imports, strings",
+                this::showBinaryHint));
+        items.add(new DrawerItem("Binary / EXE", R.drawable.ic_search,
+                "Packer and VirusTotal",
+                "Pick a binary: packer, VirusTotal, disassembly",
+                () -> pickFile(this::showBinaryAdvanced)));
+
+        // Tools
+        items.add(new DrawerItem("Tools", R.drawable.ic_tools,
+                "All tools",
+                "Analyzer, vault, servers, extra toolbox and more",
+                this::showToolsScreen));
+        items.add(new DrawerItem("Tools", R.drawable.ic_copy,
+                "Transfer queue",
+                TransferQueue.activeJobs().size() + " active job(s)",
+                this::showTransferQueueScreen));
+        if (!prefs.getBoolean("hideTools", false)) {
+            items.add(new DrawerItem("Tools", R.drawable.ic_star,
+                    "Extra toolbox",
+                    "Hash, QR, regex, color, markdown and more",
+                    () -> openExtraTool("hash")));
+        }
+        items.add(new DrawerItem("Tools", R.drawable.ic_code,
+                "Script engine", "Run JavaScript on your files",
+                this::showScriptScreen));
+        items.add(new DrawerItem("Tools", R.drawable.ic_search,
+                "LAN discovery",
+                "Find devices and open ports on your Wi-Fi",
+                this::showLanScreen));
+        items.add(new DrawerItem("Tools", R.drawable.ic_edit,
+                "Translator", "Offline dictionary translation",
+                this::showTranslatorScreen));
+        items.add(new DrawerItem("Tools", R.drawable.ic_archive,
+                "Archive support", "Formats Pakra can open and create",
+                () -> showReportText("Archive support",
+                        MiscAdvanced.archiveSupportNote())));
+
+        // Network
+        items.add(new DrawerItem("Network", R.drawable.ic_server,
+                "FTP client", "Connect, browse, download, upload",
+                () -> promptNetworkConnect("FTP")));
+        items.add(new DrawerItem("Network", R.drawable.ic_server,
+                "SFTP client", "SSH file transfer",
+                () -> promptNetworkConnect("SFTP")));
+        items.add(new DrawerItem("Network", R.drawable.ic_cloud,
+                "WebDAV client", "Browse and download from WebDAV",
+                () -> promptNetworkConnect("WebDAV")));
+        items.add(new DrawerItem("Network", R.drawable.ic_server,
+                "SMB client", "Windows and Samba shares",
+                this::promptSmb));
+        items.add(new DrawerItem("Network", R.drawable.ic_server,
+                "Servers",
+                Servers.isFtpRunning() || Servers.isHttpRunning()
+                        ? "Running - tap to manage"
+                        : "FTP and Wi-Fi transfer servers",
+                this::showServersScreen));
+        items.add(new DrawerItem("Network", R.drawable.ic_cloud,
+                "Cloud / Nextcloud", "Nextcloud WebDAV, cloud guide",
+                this::showCloudScreen));
+        items.add(new DrawerItem("Network", R.drawable.ic_download,
+                "Download manager", "Download from URL to this folder",
+                this::promptDownload));
+
+        // Platform
+        items.add(new DrawerItem("Platform", R.drawable.ic_terminal,
+                "Terminal", "Shell in current folder",
+                () -> openTerminal(currentDir(), false, false)));
+        items.add(new DrawerItem("Platform", R.drawable.ic_root,
+                "Root shell", "su shell (rooted phones)",
+                () -> openTerminal(currentDir(), true, false)));
+        items.add(new DrawerItem("Platform", R.drawable.ic_list,
+                "Logcat", "Live Android log viewer",
+                () -> openTerminal(currentDir(), false, true)));
+        items.add(new DrawerItem("Platform", R.drawable.ic_lock,
+                "Vault", "AES-256-GCM encrypt and decrypt",
+                this::showVaultScreen));
+        items.add(new DrawerItem("Platform", R.drawable.ic_play,
+                "Media player", "Pick audio or video to play",
+                () -> pickFile(this::openMedia)));
+        items.add(new DrawerItem("Platform", R.drawable.ic_pdf,
+                "Office / EPUB", "Pick DOCX, XLSX, PPTX or EPUB to read",
+                () -> pickFile(this::openOffice)));
+        items.add(new DrawerItem("Platform", R.drawable.ic_star,
+                "Plugins",
+                PluginApi.discover(this).size() + " plugin(s) installed",
+                this::showPluginsScreen));
+        items.add(new DrawerItem("Platform", R.drawable.ic_refresh,
+                "Check updates", "Latest Pakra release on GitHub",
+                this::showUpdaterScreen));
+        items.add(new DrawerItem("Platform", R.drawable.ic_phone,
+                "Device info", "Storage, battery, RAM, Android",
+                this::showDeviceInfoScreen));
+
+        // Pakra
+        items.add(new DrawerItem("Pakra", R.drawable.ic_dual,
+                dualPane ? "Dual pane: on" : "Dual pane: off",
+                "Two folders side by side", "Dual pane", true,
+                () -> setDualPane(!dualPane), null));
+        items.add(new DrawerItem("Pakra", R.drawable.ic_settings,
+                "Settings", "", this::showSettingsScreen));
+        items.add(new DrawerItem("Pakra", R.drawable.ic_info, "About",
+                "Pakra V0.4.0", this::showAboutScreen));
+        items.add(new DrawerItem("Pakra", R.drawable.ic_close, "Exit",
+                "", this::finish));
+
+        return items;
+    }
+
     private void buildDrawer() {
         drawerPanel.removeAllViews();
         ScrollView scroll = new ScrollView(this);
+        drawerScroll = scroll;
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0, 0, 0, ui.dp(20));
@@ -1367,7 +1939,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.3.0",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.4.0",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1391,190 +1963,73 @@ public class MainActivity extends Activity {
         }
         content.addView(storageBox);
 
-        content.addView(ui.sectionHeader("STORAGE"));
-        content.addView(drawerRow(R.drawable.ic_storage, "Internal Storage",
-                storageInfo(internal), () -> goTo(internal)));
-        content.addView(drawerRow(R.drawable.ic_sd, "External storage",
-                "SD card and USB volumes", this::showExternalStorage));
-        content.addView(drawerRow(R.drawable.ic_root, "Root",
-                prefs.getBoolean("rootGranted", false)
-                        ? "Root granted - browse /"
-                        : "Check root access and browse /",
-                this::showRootScreen));
-        for (SafStorage.Saved saved : SafStorage.saved(this)) {
-            final SafStorage.Saved entry = saved;
-            content.addView(drawerRowHold(R.drawable.ic_sd, entry.label,
-                    "Saved storage - hold to remove",
-                    () -> showSafScreen(entry.label, entry.treeUri,
-                            SafStorage.rootDocumentId(entry.treeUri)),
-                    () -> confirmDialog("Remove storage?",
-                            entry.label + " will be removed from Pakra. "
-                                    + "Files stay untouched.",
-                            "Remove", () -> {
-                                SafStorage.remove(this, entry.treeUri);
-                                toast("Storage removed");
-                                buildDrawer();
-                            })));
-        }
-        content.addView(drawerRow(R.drawable.ic_root, "Shizuku",
-                "Privileged shell, Android/data without SAF",
-                this::showShizukuScreen));
-        content.addView(drawerRow(R.drawable.ic_server, "SMB / Windows share",
-                "SMB2/SMB3 network folders", this::promptSmb));
-        content.addView(drawerRow(R.drawable.ic_cloud, "Nextcloud / cloud",
-                "Nextcloud WebDAV and cloud guide",
-                this::showCloudScreen));
-        content.addView(drawerRow(R.drawable.ic_plus, "Add storage",
-                "External, Android/data, obb, FTP, SFTP, WebDAV, SMB",
-                this::showAddStorage));
+        // Search filters rows across every folder; clearing it
+        // restores the folder view. Only the list area rebuilds.
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setPadding(ui.dp(18), ui.dp(6), ui.dp(14), ui.dp(2));
+        searchRow.addView(ui.icon(R.drawable.ic_search, 22, ui.accent));
+        final EditText searchInput = plainInput("Search drawer", "");
+        drawerSearchInput = searchInput;
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams searchParams =
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        searchParams.setMargins(ui.dp(8), 0, 0, 0);
+        searchInput.setLayoutParams(searchParams);
+        searchRow.addView(searchInput);
+        final ImageView clearSearch = ui.icon(R.drawable.ic_close, 22,
+                ui.muted);
+        clearSearch.setLayoutParams(new LinearLayout.LayoutParams(
+                ui.dp(34), ui.dp(34)));
+        clearSearch.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
+        clearSearch.setContentDescription("Clear search");
+        clearSearch.setVisibility(View.GONE);
+        clearSearch.setOnClickListener(v -> searchInput.setText(""));
+        searchRow.addView(clearSearch);
+        content.addView(searchRow);
 
-        content.addView(ui.sectionHeader("PLACES"));
-        Object[][] places = {
-                {R.drawable.ic_camera, "DCIM", "DCIM"},
-                {R.drawable.ic_downloads, "Downloads", "Download"},
-                {R.drawable.ic_movies, "Movies", "Movies"},
-                {R.drawable.ic_music, "Music", "Music"},
-                {R.drawable.ic_pictures, "Pictures", "Pictures"},
-                {R.drawable.ic_screenshots, "Screenshots",
-                        "Pictures/Screenshots"},
-        };
-        for (Object[] place : places) {
-            File dir = new File(internal, (String) place[2]);
-            content.addView(drawerRow((Integer) place[0],
-                    (String) place[1], dir.getAbsolutePath(),
-                    () -> goTo(dir)));
-        }
+        View searchDivider = ui.divider();
+        LinearLayout.LayoutParams searchDividerParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        searchDividerParams.setMargins(ui.dp(18), ui.dp(2), ui.dp(18),
+                ui.dp(6));
+        searchDivider.setLayoutParams(searchDividerParams);
+        content.addView(searchDivider);
 
-        content.addView(ui.sectionHeader("LIBRARY"));
-        content.addView(drawerRow(R.drawable.ic_bookmarks, "Bookmarks",
-                FileOps.bookmarks(this).size() + " saved",
-                this::showBookmarksScreen));
-        content.addView(drawerRow(R.drawable.ic_recent, "Recent files", "",
-                this::showRecentScreen));
-        content.addView(drawerRow(R.drawable.ic_history, "History", "",
-                this::showHistoryScreen));
-        content.addView(drawerRow(R.drawable.ic_search, "Search history",
-                MiscAdvanced.searchHistory(this).size() + " searches",
-                this::showSearchHistoryScreen));
-        content.addView(drawerRow(R.drawable.ic_trash_bin, "Trash",
-                FileOps.trashItems().size() + " items",
-                this::showTrashScreen));
+        drawerListArea = new LinearLayout(this);
+        drawerListArea.setOrientation(LinearLayout.VERTICAL);
+        content.addView(drawerListArea);
 
-        content.addView(ui.sectionHeader("ANDROID / APK"));
-        content.addView(drawerRow(R.drawable.ic_apps, "App manager",
-                "Installed apps, extract APK", this::showAppManagerScreen));
-        content.addView(drawerRow(R.drawable.ic_apk, "APK tools",
-                "Pick an APK: manifest, DEX, clone, compare, re-sign",
-                this::showApkToolsHint));
-        content.addView(drawerRow(R.drawable.ic_archive, "Bundle / splits",
-                "Pick AAB, APKS, XAPK or APKM to inspect and merge",
-                this::showBundleHint));
+        drawerItems = collectDrawerItems();
+        renderDrawerList("", true);
 
-        content.addView(ui.sectionHeader("BINARY"));
-        content.addView(drawerRow(R.drawable.ic_hex, "EXE / ELF analyzer",
-                "Pick an EXE, DLL or SO: headers, imports, strings",
-                this::showBinaryHint));
-        content.addView(drawerRow(R.drawable.ic_search,
-                "Packer and VirusTotal",
-                "Pick a binary: packer, VirusTotal, disassembly",
-                () -> pickFile(this::showBinaryAdvanced)));
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start,
+                                          int count, int after) {
+            }
 
-        content.addView(ui.sectionHeader("TOOLS"));
-        content.addView(drawerRow(R.drawable.ic_tools, "All tools",
-                "Analyzer, vault, servers, extra toolbox and more",
-                this::showToolsScreen));
-        content.addView(drawerRow(R.drawable.ic_copy, "Transfer queue",
-                TransferQueue.activeJobs().size() + " active job(s)",
-                this::showTransferQueueScreen));
-        if (!prefs.getBoolean("hideTools", false)) {
-            content.addView(drawerRow(R.drawable.ic_star, "Extra toolbox",
-                    "Hash, QR, regex, color, markdown and more",
-                    () -> openExtraTool("hash")));
-        }
-        content.addView(drawerRow(R.drawable.ic_code, "Script engine",
-                "Run JavaScript on your files", this::showScriptScreen));
-        content.addView(drawerRow(R.drawable.ic_search, "LAN discovery",
-                "Find devices and open ports on your Wi-Fi",
-                this::showLanScreen));
-        content.addView(drawerRow(R.drawable.ic_edit, "Translator",
-                "Offline dictionary translation",
-                this::showTranslatorScreen));
-        content.addView(drawerRow(R.drawable.ic_archive,
-                "Archive support", "Formats Pakra can open and create",
-                () -> showReportText("Archive support",
-                        MiscAdvanced.archiveSupportNote())));
+            @Override
+            public void onTextChanged(CharSequence s, int start,
+                                      int before, int count) {
+                clearSearch.setVisibility(s.length() > 0
+                        ? View.VISIBLE : View.GONE);
+                renderDrawerList(s.toString(), false);
+            }
 
-        content.addView(ui.sectionHeader("NETWORK"));
-        content.addView(drawerRow(R.drawable.ic_server, "FTP client",
-                "Connect, browse, download, upload",
-                () -> promptNetworkConnect("FTP")));
-        content.addView(drawerRow(R.drawable.ic_server, "SFTP client",
-                "SSH file transfer",
-                () -> promptNetworkConnect("SFTP")));
-        content.addView(drawerRow(R.drawable.ic_cloud, "WebDAV client",
-                "Browse and download from WebDAV",
-                () -> promptNetworkConnect("WebDAV")));
-        content.addView(drawerRow(R.drawable.ic_server, "SMB client",
-                "Windows and Samba shares", this::promptSmb));
-        content.addView(drawerRow(R.drawable.ic_server, "Servers",
-                Servers.isFtpRunning() || Servers.isHttpRunning()
-                        ? "Running - tap to manage"
-                        : "FTP and Wi-Fi transfer servers",
-                this::showServersScreen));
-        content.addView(drawerRow(R.drawable.ic_cloud,
-                "Cloud / Nextcloud", "Nextcloud WebDAV, cloud guide",
-                this::showCloudScreen));
-        content.addView(drawerRow(R.drawable.ic_download,
-                "Download manager", "Download from URL to this folder",
-                this::promptDownload));
-
-        content.addView(ui.sectionHeader("PLATFORM"));
-        content.addView(drawerRow(R.drawable.ic_terminal, "Terminal",
-                "Shell in current folder",
-                () -> openTerminal(currentDir(), false, false)));
-        content.addView(drawerRow(R.drawable.ic_root, "Root shell",
-                "su shell (rooted phones)",
-                () -> openTerminal(currentDir(), true, false)));
-        content.addView(drawerRow(R.drawable.ic_list, "Logcat",
-                "Live Android log viewer",
-                () -> openTerminal(currentDir(), false, true)));
-        content.addView(drawerRow(R.drawable.ic_lock, "Vault",
-                "AES-256-GCM encrypt and decrypt",
-                this::showVaultScreen));
-        content.addView(drawerRow(R.drawable.ic_play, "Media player",
-                "Pick audio or video to play",
-                () -> pickFile(this::openMedia)));
-        content.addView(drawerRow(R.drawable.ic_pdf, "Office / EPUB",
-                "Pick DOCX, XLSX, PPTX or EPUB to read",
-                () -> pickFile(this::openOffice)));
-        content.addView(drawerRow(R.drawable.ic_star, "Plugins",
-                PluginApi.discover(this).size()
-                        + " plugin(s) installed",
-                this::showPluginsScreen));
-        content.addView(drawerRow(R.drawable.ic_refresh, "Check updates",
-                "Latest Pakra release on GitHub",
-                this::showUpdaterScreen));
-        content.addView(drawerRow(R.drawable.ic_phone, "Device info",
-                "Storage, battery, RAM, Android",
-                this::showDeviceInfoScreen));
-
-        content.addView(ui.sectionHeader("PAKRA"));
-        content.addView(drawerRow(R.drawable.ic_dual,
-                dualPane ? "Dual pane: on" : "Dual pane: off",
-                "Two folders side by side",
-                () -> setDualPane(!dualPane)));
-        content.addView(drawerRow(R.drawable.ic_settings, "Settings", "",
-                this::showSettingsScreen));
-        content.addView(drawerRow(R.drawable.ic_info, "About", "Pakra V0.3.0",
-                this::showAboutScreen));
-        content.addView(drawerRow(R.drawable.ic_close, "Exit", "",
-                this::finish));
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
 
         scroll.addView(content);
         drawerPanel.addView(scroll);
-        for (int i = 0; i < content.getChildCount(); i++) {
-            ui.fadeSlideIn(content.getChildAt(i), i * 22L);
-        }
+        ui.fadeSlideIn(brand, 0L);
+        ui.fadeSlideIn(storageBox, 30L);
+        ui.fadeSlideIn(searchRow, 60L);
     }
 
     private void showAddStorage() {
@@ -1765,7 +2220,7 @@ public class MainActivity extends Activity {
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.3.0",
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.4.0",
                 this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
@@ -1899,7 +2354,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAboutScreen() {
-        LinearLayout content = overlayScreen("About Pakra", "V0.3.0");
+        LinearLayout content = overlayScreen("About Pakra", "V0.4.0");
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
@@ -1922,7 +2377,7 @@ public class MainActivity extends Activity {
         tagline.setGravity(Gravity.CENTER);
         tagline.setPadding(0, ui.dp(4), 0, 0);
         hero.addView(tagline);
-        TextView version = ui.text("Version 0.3.0  -  com.j4k.pakra",
+        TextView version = ui.text("Version 0.4.0  -  com.j4k.pakra",
                 12, Color.WHITE, true);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, ui.dp(10), 0, 0);
@@ -5606,7 +6061,7 @@ public class MainActivity extends Activity {
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.3.0");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.4.0");
         String theme = prefs.getString("theme", "system");
 
         content.addView(ui.sectionHeader("GENERAL"));
@@ -6008,7 +6463,7 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.3.0 - powered by J4K iTeach, Inc.", null, ui.accent,
+                "V0.4.0 - powered by J4K iTeach, Inc.", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();
@@ -7098,7 +7553,7 @@ public class MainActivity extends Activity {
 
     private void showUpdaterScreen() {
         LinearLayout content = overlayScreen("Updates",
-                "Pakra V0.3.0 installed");
+                "Pakra V0.4.0 installed");
         TextView note = overlayNote(content,
                 "Checking GitHub for the latest release...");
         ui.pulse(note);
@@ -7107,7 +7562,7 @@ public class MainActivity extends Activity {
                 Updater.UpdateInfo info = Updater.checkLatest();
                 uiHandler.post(() -> {
                     content.removeView(note);
-                    boolean newer = info.isNewerThan("0.3.0");
+                    boolean newer = info.isNewerThan("0.4.0");
                     overlayNote(content, (newer
                             ? "Update available: " : "Latest release: ")
                             + info.name
