@@ -37,6 +37,14 @@ public final class ZipTools {
             this.compressedSize = e.getCompressedSize();
             this.directory = e.isDirectory();
         }
+
+        public EntryInfo(String name, long size, long compressedSize,
+                         boolean directory) {
+            this.name = name;
+            this.size = size;
+            this.compressedSize = compressedSize;
+            this.directory = directory;
+        }
     }
 
     private ZipTools() {

@@ -24,3 +24,11 @@
 
 The Pakra package-cube mark in `docs/pakra-logo.png` is the project's
 own artwork.
+
+## Archive engine libraries
+
+- Apache Commons Compress 1.25.0, https://commons.apache.org/proper/commons-compress/
+  License: Apache License 2.0. Used for TAR, 7Z, BZIP2 and GZIP archives.
+- XZ for Java 1.9 (org.tukaani:xz), https://tukaani.org/xz/java.html
+  License: public domain / 0BSD as published by the project. Used for
+  XZ and TAR.XZ archives.

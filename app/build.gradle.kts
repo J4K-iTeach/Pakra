@@ -10,8 +10,8 @@ android {
         applicationId = "com.j4k.pakra"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     // Permanent signing only. CI provides the keystore through GitHub
@@ -77,7 +77,11 @@ android {
     }
 }
 
-// No third-party runtime dependencies in V0.1: framework Android APIs only,
-// one universal APK for all architectures.
+// V0.2 archive engine: Apache Commons Compress (Apache-2.0) for
+// TAR/7Z/BZIP2/GZIP and XZ for Java (public domain / 0BSD) for XZ.
+// Pinned versions with no transitive runtime dependencies, so the
+// universal APK stays one file for all architectures. See NOTICE.md.
 dependencies {
+    implementation("org.apache.commons:commons-compress:1.25.0")
+    implementation("org.tukaani:xz:1.9")
 }

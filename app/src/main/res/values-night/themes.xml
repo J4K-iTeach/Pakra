@@ -7,4 +7,12 @@
         <item name="android:navigationBarColor">#20171A</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+    <style name="PakraSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/sheet_exit</item>
+    </style>
+    <style name="PakraDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/dialog_exit</item>
+    </style>
 </resources>

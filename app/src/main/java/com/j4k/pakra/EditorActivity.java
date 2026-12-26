@@ -1,0 +1,580 @@
+package com.j4k.pakra;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.Spannable;
+import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Pakra code / text editor: syntax highlighting for major languages,
+ * line numbers, find and replace, undo/redo, word-wrap toggle,
+ * adjustable font size, exact-filename save. Flat rows, no boxed
+ * buttons, animated entrance.
+ */
+public class EditorActivity extends Activity {
+
+    public static final String EXTRA_PATH = "path";
+
+    private Ui ui;
+    private File file;
+    private EditText editor;
+    private TextView lineNumbers;
+    private TextView titleText;
+    private TextView statusText;
+    private ScrollView editorScroll;
+    private HorizontalScrollView editorHScroll;
+    private LinearLayout findBar;
+    private EditText findInput;
+    private EditText replaceInput;
+    private boolean wrap = true;
+    private boolean dirty;
+    private boolean applyingHistory;
+    private int fontSize = 13;
+    private final Deque<String> undoStack = new ArrayDeque<>();
+    private final Deque<String> redoStack = new ArrayDeque<>();
+    private String lastSnapshot = "";
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private Runnable highlightTask;
+
+    private static final String KEYWORDS =
+            "abstract|as|async|await|bool|boolean|break|case|catch|char|class|"
+            + "const|continue|data|def|default|defer|delete|do|double|else|"
+            + "enum|export|extends|extern|false|final|finally|float|for|from|"
+            + "fun|func|function|go|goto|if|implements|import|in|include|int|"
+            + "interface|internal|is|lambda|let|long|match|mut|namespace|new|"
+            + "nil|null|object|override|package|private|protected|public|"
+            + "raise|return|sealed|short|signed|sizeof|static|struct|super|"
+            + "switch|this|throw|throws|true|try|type|typedef|typeof|uint|"
+            + "union|unsigned|use|using|val|var|virtual|void|volatile|when|"
+            + "where|while|with|yield|echo|print|printf|require|module|"
+            + "end|then|fi|done|local|function|select|insert|update|delete|"
+            + "create|table|where|join|group|order|limit";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        ui = new Ui(this);
+        fontSize = getSharedPreferences("pakra", MODE_PRIVATE)
+                .getInt("editorFont", 13);
+        wrap = getSharedPreferences("pakra", MODE_PRIVATE)
+                .getBoolean("editorWrap", true);
+        String path = getIntent().getStringExtra(EXTRA_PATH);
+        file = path == null ? null : new File(path);
+        buildUi();
+        loadFile();
+        overridePendingTransition(R.anim.screen_enter, R.anim.screen_exit);
+    }
+
+    private ImageButton toolButton(int res, String desc, Runnable action) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(res);
+        b.setColorFilter(ui.text);
+        b.setBackground(ui.ripple());
+        b.setContentDescription(desc);
+        b.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
+        b.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)));
+        b.setOnClickListener(v -> action.run());
+        ui.pressable(b);
+        return b;
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(ui.bg);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setBackgroundColor(ui.headerBg);
+        top.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        top.addView(toolButton(R.drawable.ic_back, "Back", this::confirmExit));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        titleText = ui.text(file == null ? "Editor" : file.getName(),
+                16, ui.text, true);
+        titleText.setSingleLine(true);
+        statusText = ui.text("", 11, ui.muted, false);
+        statusText.setSingleLine(true);
+        titles.addView(titleText);
+        titles.addView(statusText);
+        top.addView(titles);
+        top.addView(toolButton(R.drawable.ic_undo, "Undo", this::undo));
+        top.addView(toolButton(R.drawable.ic_redo, "Redo", this::redo));
+        top.addView(toolButton(R.drawable.ic_find, "Find and replace",
+                this::toggleFindBar));
+        top.addView(toolButton(R.drawable.ic_save, "Save", this::save));
+        top.addView(toolButton(R.drawable.ic_dots, "Editor menu",
+                this::showEditorMenu));
+        root.addView(top);
+        root.addView(ui.divider());
+
+        findBar = new LinearLayout(this);
+        findBar.setOrientation(LinearLayout.VERTICAL);
+        findBar.setBackgroundColor(ui.surface);
+        findBar.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(8));
+        findBar.setVisibility(View.GONE);
+        findInput = plainInput("Find");
+        replaceInput = plainInput("Replace with");
+        findBar.addView(findInput);
+        findBar.addView(replaceInput);
+        LinearLayout findActions = new LinearLayout(this);
+        findActions.setOrientation(LinearLayout.HORIZONTAL);
+        findActions.setGravity(Gravity.END);
+        findActions.addView(ui.flatAction("Find next", ui.accent,
+                this::findNext));
+        findActions.addView(ui.flatAction("Replace", ui.accent,
+                this::replaceOne));
+        findActions.addView(ui.flatAction("Replace all", ui.accent,
+                this::replaceAll));
+        findBar.addView(findActions);
+        root.addView(findBar);
+
+        LinearLayout editorRow = new LinearLayout(this);
+        editorRow.setOrientation(LinearLayout.HORIZONTAL);
+        editorRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        lineNumbers = ui.text("1", fontSize, ui.muted, false);
+        lineNumbers.setTypeface(Typeface.MONOSPACE);
+        lineNumbers.setGravity(Gravity.END | Gravity.TOP);
+        lineNumbers.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
+        lineNumbers.setBackgroundColor(ui.surface);
+        editorRow.addView(lineNumbers, new LinearLayout.LayoutParams(
+                ui.dp(52), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        editor = new EditText(this);
+        editor.setTypeface(Typeface.MONOSPACE);
+        editor.setTextSize(fontSize);
+        editor.setTextColor(ui.text);
+        editor.setHintTextColor(ui.muted);
+        editor.setBackgroundColor(ui.bg);
+        editor.setGravity(Gravity.TOP | Gravity.START);
+        editor.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+        editor.setSingleLine(false);
+        editor.setHorizontallyScrolling(!wrap);
+        editor.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start,
+                                          int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start,
+                                      int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (!applyingHistory) {
+                    dirty = true;
+                    updateStatus();
+                    scheduleSnapshot();
+                }
+                updateLineNumbers();
+                scheduleHighlight();
+            }
+        });
+
+        editorHScroll = new HorizontalScrollView(this);
+        editorHScroll.addView(editor, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        editorScroll = new ScrollView(this);
+        editorScroll.addView(editorHScroll, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        editorScroll.setOnScrollChangeListener((v, x, y, oldX, oldY) ->
+                lineNumbers.setScrollY(y));
+        editorRow.addView(editorScroll, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        root.addView(editorRow);
+
+        setContentView(root);
+        ui.fadeInScreen(root);
+    }
+
+    private EditText plainInput(String hint) {
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setSingleLine(true);
+        input.setTextSize(14);
+        input.setTextColor(ui.text);
+        input.setHintTextColor(ui.muted);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(8));
+        return input;
+    }
+
+    private void loadFile() {
+        if (file == null) {
+            statusText.setText("No file");
+            return;
+        }
+        LanguageIcons.Badge badge = LanguageIcons.forFile(file.getName());
+        statusText.setText((badge != null ? badge.language : "Text")
+                + "  -  " + FileOps.formatSize(file.length()));
+        io.execute(() -> {
+            String content;
+            try {
+                byte[] data = Files.readAllBytes(file.toPath());
+                if (data.length > 8 * 1024 * 1024) {
+                    content = new String(data, 0, 8 * 1024 * 1024,
+                            StandardCharsets.UTF_8)
+                            + "\n\n[Pakra editor: first 8 MB shown]";
+                } else {
+                    content = new String(data, StandardCharsets.UTF_8);
+                }
+            } catch (Exception e) {
+                content = "";
+                handler.post(() -> toast("Cannot read file: " + e.getMessage()));
+            }
+            String finalContent = content;
+            handler.post(() -> {
+                applyingHistory = true;
+                editor.setText(finalContent);
+                editor.setSelection(0);
+                applyingHistory = false;
+                lastSnapshot = finalContent;
+                dirty = false;
+                updateLineNumbers();
+                scheduleHighlight();
+                updateStatus();
+            });
+        });
+    }
+
+    private void updateStatus() {
+        LanguageIcons.Badge badge = file == null ? null
+                : LanguageIcons.forFile(file.getName());
+        String language = badge != null ? badge.language : "Text";
+        int lines = editor.getText().toString().split("\n", -1).length;
+        statusText.setText(language + "  -  " + lines + " lines"
+                + (dirty ? "  -  unsaved" : "  -  saved"));
+        titleText.setText((file == null ? "Editor" : file.getName())
+                + (dirty ? " *" : ""));
+    }
+
+    private void updateLineNumbers() {
+        int lines = editor.getText().toString().split("\n", -1).length;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= lines; i++) {
+            sb.append(i);
+            if (i < lines) sb.append('\n');
+        }
+        lineNumbers.setText(sb.toString());
+        lineNumbers.setTextSize(fontSize);
+    }
+
+    // ---- syntax highlighting --------------------------------------------------
+
+    private void scheduleHighlight() {
+        if (highlightTask != null) handler.removeCallbacks(highlightTask);
+        highlightTask = this::applyHighlight;
+        handler.postDelayed(highlightTask, 220);
+    }
+
+    private void applyHighlight() {
+        Editable text = editor.getText();
+        if (text.length() > 400_000) return; // keep huge files smooth
+        ForegroundColorSpan[] spans =
+                text.getSpans(0, text.length(), ForegroundColorSpan.class);
+        for (ForegroundColorSpan span : spans) text.removeSpan(span);
+        String source = text.toString();
+        int keywordColor = ui.dark ? 0xFFFF7B72 : 0xFFB31217;
+        int stringColor = ui.dark ? 0xFFA5D6A7 : 0xFF2E7D32;
+        int commentColor = ui.muted;
+        int numberColor = ui.dark ? 0xFFFFCC80 : 0xFFE65100;
+        int typeColor = ui.dark ? 0xFF82B1FF : 0xFF1565C0;
+        highlightPattern(text, source,
+                Pattern.compile("\\b(?:" + KEYWORDS + ")\\b"),
+                keywordColor);
+        highlightPattern(text, source,
+                Pattern.compile("\\b[A-Z][A-Za-z0-9_]*\\b"), typeColor);
+        highlightPattern(text, source,
+                Pattern.compile("\\b\\d[\\d_]*(\\.\\d+)?([eE][+-]?\\d+)?\\b"),
+                numberColor);
+        highlightPattern(text, source,
+                Pattern.compile("\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'"
+                        + "|`([^`\\\\]|\\\\.)*`"),
+                stringColor);
+        highlightPattern(text, source,
+                Pattern.compile("//.*|#.*|/\\*[\\s\\S]*?\\*/|<!--.*?-->"),
+                commentColor);
+    }
+
+    private void highlightPattern(Editable text, String source,
+                                  Pattern pattern, int color) {
+        Matcher matcher = pattern.matcher(source);
+        int guard = 0;
+        while (matcher.find() && guard++ < 6000) {
+            text.setSpan(new ForegroundColorSpan(color),
+                    matcher.start(), matcher.end(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
+    // ---- editing ----------------------------------------------------------------
+
+    private void scheduleSnapshot() {
+        handler.removeCallbacks(snapshotTask);
+        handler.postDelayed(snapshotTask, 700);
+    }
+
+    private final Runnable snapshotTask = () -> {
+        String current = editor.getText().toString();
+        if (!current.equals(lastSnapshot)) {
+            undoStack.push(lastSnapshot);
+            while (undoStack.size() > 60) undoStack.removeLast();
+            redoStack.clear();
+            lastSnapshot = current;
+        }
+    };
+
+    private void undo() {
+        handler.removeCallbacks(snapshotTask);
+        String current = editor.getText().toString();
+        if (!current.equals(lastSnapshot)) {
+            undoStack.push(lastSnapshot);
+            lastSnapshot = current;
+        }
+        if (undoStack.isEmpty()) {
+            toast("Nothing to undo");
+            return;
+        }
+        redoStack.push(editor.getText().toString());
+        setEditorText(undoStack.pop());
+    }
+
+    private void redo() {
+        if (redoStack.isEmpty()) {
+            toast("Nothing to redo");
+            return;
+        }
+        undoStack.push(editor.getText().toString());
+        setEditorText(redoStack.pop());
+    }
+
+    private void setEditorText(String value) {
+        int cursor = Math.min(editor.getSelectionStart(), value.length());
+        applyingHistory = true;
+        editor.setText(value);
+        editor.setSelection(Math.max(0, cursor));
+        applyingHistory = false;
+        lastSnapshot = value;
+        dirty = true;
+        updateLineNumbers();
+        scheduleHighlight();
+        updateStatus();
+    }
+
+    private void save() {
+        if (file == null) return;
+        String content = editor.getText().toString();
+        io.execute(() -> {
+            try {
+                Files.write(file.toPath(),
+                        content.getBytes(StandardCharsets.UTF_8));
+                handler.post(() -> {
+                    dirty = false;
+                    updateStatus();
+                    toast("Saved " + file.getName());
+                });
+            } catch (Exception e) {
+                handler.post(() -> toast("Save failed: " + e.getMessage()));
+            }
+        });
+    }
+
+    private void toggleFindBar() {
+        boolean show = findBar.getVisibility() != View.VISIBLE;
+        if (show) {
+            findBar.setVisibility(View.VISIBLE);
+            ui.fadeSlideIn(findBar, 0);
+            findInput.requestFocus();
+        } else {
+            findBar.setVisibility(View.GONE);
+        }
+    }
+
+    private void findNext() {
+        String query = findInput.getText().toString();
+        if (query.isEmpty()) return;
+        String source = editor.getText().toString();
+        int from = Math.max(editor.getSelectionEnd(), 0);
+        int index = source.toLowerCase(Locale.ROOT)
+                .indexOf(query.toLowerCase(Locale.ROOT), from);
+        if (index < 0) {
+            index = source.toLowerCase(Locale.ROOT)
+                    .indexOf(query.toLowerCase(Locale.ROOT));
+        }
+        if (index < 0) {
+            toast("Not found: " + query);
+            return;
+        }
+        editor.requestFocus();
+        editor.setSelection(index, index + query.length());
+        scrollToCursor();
+    }
+
+    private void scrollToCursor() {
+        int line = editor.getText().toString()
+                .substring(0, Math.max(0, editor.getSelectionStart()))
+                .split("\n", -1).length - 1;
+        editorScroll.post(() -> editorScroll.smoothScrollTo(0,
+                Math.max(0, line * ui.dp(fontSize + 6) - ui.dp(80))));
+    }
+
+    private void replaceOne() {
+        String query = findInput.getText().toString();
+        if (query.isEmpty()) return;
+        int start = editor.getSelectionStart();
+        int end = editor.getSelectionEnd();
+        String selectedText = start >= 0 && end > start
+                ? editor.getText().subSequence(start, end).toString() : "";
+        if (selectedText.equalsIgnoreCase(query)) {
+            editor.getText().replace(start, end,
+                    replaceInput.getText().toString());
+        }
+        findNext();
+    }
+
+    private void replaceAll() {
+        String query = findInput.getText().toString();
+        if (query.isEmpty()) return;
+        String source = editor.getText().toString();
+        String replaced = Pattern.compile(Pattern.quote(query),
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(source)
+                .replaceAll(Matcher.quoteReplacement(
+                        replaceInput.getText().toString()));
+        int count = source.length() == replaced.length() ? 0 : 1;
+        setEditorText(replaced);
+        toast(count == 0 && source.equals(replaced)
+                ? "Not found: " + query : "Replaced all");
+    }
+
+    private void showEditorMenu() {
+        Ui.Sheet sheet = ui.bottomSheet(this,
+                file == null ? "Editor" : file.getName(),
+                file == null ? "" : file.getAbsolutePath());
+        ui.sheetRow(sheet, R.drawable.ic_save, "Save", "Exact filename kept",
+                this::save);
+        ui.sheetRow(sheet, R.drawable.ic_wrap,
+                wrap ? "Word wrap: on" : "Word wrap: off", null, () -> {
+                    wrap = !wrap;
+                    getSharedPreferences("pakra", MODE_PRIVATE).edit()
+                            .putBoolean("editorWrap", wrap).apply();
+                    editor.setHorizontallyScrolling(!wrap);
+                    toast(wrap ? "Word wrap on" : "Word wrap off");
+                });
+        ui.sheetRow(sheet, R.drawable.ic_font_size, "Font size: " + fontSize,
+                "Tap to cycle 11 - 20", () -> {
+                    fontSize = fontSize >= 20 ? 11 : fontSize + 1;
+                    getSharedPreferences("pakra", MODE_PRIVATE).edit()
+                            .putInt("editorFont", fontSize).apply();
+                    editor.setTextSize(fontSize);
+                    lineNumbers.setTextSize(fontSize);
+                });
+        ui.sheetRow(sheet, R.drawable.ic_find, "Find and replace", null,
+                this::toggleFindBar);
+        ui.sheetRow(sheet, R.drawable.ic_undo, "Undo", null, this::undo);
+        ui.sheetRow(sheet, R.drawable.ic_redo, "Redo", null, this::redo);
+        ui.sheetRow(sheet, R.drawable.ic_select_all, "Select all", null,
+                () -> editor.selectAll());
+        ui.sheetRow(sheet, R.drawable.ic_copy_path, "Copy path", null, () -> {
+            if (file != null) copyToClipboard(file.getAbsolutePath());
+        });
+        sheet.dialog.show();
+    }
+
+    private void copyToClipboard(String value) {
+        android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager)
+                        getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Pakra", value));
+            toast("Copied");
+        }
+    }
+
+    private void confirmExit() {
+        if (!dirty) {
+            finish();
+            overridePendingTransition(R.anim.screen_enter_back,
+                    R.anim.screen_exit_back);
+            return;
+        }
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(10));
+        content.addView(ui.text("Unsaved changes", 17, ui.text, true));
+        TextView message = ui.text("Save " + file.getName()
+                + " before leaving?", 14, ui.muted, false);
+        message.setPadding(0, ui.dp(8), 0, ui.dp(8));
+        content.addView(message);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        Dialog dialog = ui.centerDialog(this, content);
+        actions.addView(ui.flatAction("Discard", ui.danger, () -> {
+            dialog.dismiss();
+            finish();
+        }));
+        actions.addView(ui.flatAction("Cancel", ui.muted, dialog::dismiss));
+        actions.addView(ui.flatAction("Save", ui.accent, () -> {
+            dialog.dismiss();
+            save();
+            handler.postDelayed(this::finish, 350);
+        }));
+        content.addView(actions);
+        dialog.show();
+    }
+
+    @Override
+    public void onBackPressed() {
+        confirmExit();
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+}

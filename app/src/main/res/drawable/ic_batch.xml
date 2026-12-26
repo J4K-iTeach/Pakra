@@ -1,0 +1,12 @@
+<!-- Material Symbols Rounded "drive_file_rename_outline" (Google, Apache License 2.0), weight 500, fill 0, 24px.
+     Source: https://fonts.google.com/icons - fetched by tools/fetch_material_icons.py.
+     White fill; tinted in code per theme. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M412.67,848.13L583.67,677.13L802.63,677.13Q838.02,677.13 863.08,702.18Q888.13,727.24 888.13,762.63Q888.13,798.02 863.08,823.08Q838.02,848.13 802.63,848.13L412.67,848.13ZM162.63,757.13L219.87,757.13L594.61,382.39L537.85,325.39L162.63,700.61L162.63,757.13ZM71.87,802.63L71.87,700.37Q71.87,682.22 78.71,665.68Q85.54,649.15 98.22,636.48L599.39,136.07Q611.87,124.35 627.09,118.11Q642.3,111.87 659.02,111.87Q675.5,111.87 691.22,118.11Q706.93,124.35 718.89,136.83L784.17,202.39Q796.65,214.11 802.51,229.95Q808.37,245.78 808.37,261.74Q808.37,278.46 802.51,293.79Q796.65,309.13 784.17,321.61L284,821.78Q271.33,834.46 254.79,841.29Q238.26,848.13 220.11,848.13L117.37,848.13Q98.22,848.13 85.04,834.96Q71.87,821.78 71.87,802.63ZM714.74,261.74L714.74,261.74L658.5,205.26L658.5,205.26L714.74,261.74ZM565.85,354.15L537.85,325.39L537.85,325.39L594.61,382.39L594.61,382.39L565.85,354.15Z"/>
+</vector>

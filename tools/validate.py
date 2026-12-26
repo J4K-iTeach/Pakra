@@ -49,13 +49,18 @@ check("MANAGE_EXTERNAL_STORAGE" in manifest,
       "manifest requests all-files access (file manager)")
 check('android:label="@string/app_name"' in manifest, "manifest label set")
 check(".MainActivity" in manifest, "manifest declares MainActivity")
+for activity in (".EditorActivity", ".HexActivity",
+                 ".ImageViewerActivity"):
+    check(activity in manifest, f"manifest declares {activity}")
+check("QUERY_ALL_PACKAGES" in manifest,
+      "manifest requests app-manager package visibility")
 check(".PakraProvider" in manifest, "manifest declares PakraProvider")
 check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 1", 'versionName = "0.1.0"',
+               "versionCode = 2", 'versionName = "0.2.0"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -65,7 +70,7 @@ check('version "9.1.1"' in root_gradle, "AGP 9.1.1 pinned")
 
 # --- Resources -------------------------------------------------------------
 res_names = {"string": set(), "color": set(), "style": set(),
-             "mipmap": set(), "drawable": set()}
+             "mipmap": set(), "drawable": set(), "anim": set()}
 for dirpath, _dirs, files in os.walk(os.path.join(MAIN, "res")):
     folder = os.path.basename(dirpath)
     for name in files:
@@ -82,6 +87,8 @@ for dirpath, _dirs, files in os.walk(os.path.join(MAIN, "res")):
             res_names["mipmap"].add(base)
         elif folder.startswith("drawable"):
             res_names["drawable"].add(base)
+        elif folder.startswith("anim"):
+            res_names["anim"].add(base)
 
 # Generated launcher PNGs are produced by tools/gen_icons.py in CI and
 # are not committed; treat them as present if the generator names them.
@@ -180,6 +187,62 @@ for name, src in java_sources.items():
     check("\\u00" not in src, f"{name}: no literal unicode escapes")
 print(f"ok   {len(java_sources)} Java files, {total_lines} lines")
 
+# --- V0.2 huge rich build assertions -----------------------------------------
+main_java = java_sources.get("MainActivity.java", "")
+all_java = "\n".join(java_sources.values())
+# Sliding category chips are gone from every surface.
+for banned in ("CHIPS", "buildChips", "chipRow", "matchesChip"):
+    check(banned not in all_java, f"category chips removed: no {banned}")
+# No boxed/container button widgets; flat rows only.
+check("android.widget.Button" not in all_java,
+      "no container Button widgets (flat rows only)")
+check("AlertDialog" not in all_java,
+      "no stock AlertDialog menus (bottom sheets instead)")
+# Long-press context menu is rich.
+for needle in ("showFileContextSheet", "Open with", "Move / Cut",
+               "Copy path", "Add bookmark", "Hex view", "Checksum",
+               "APK tools", "invertSelection", "selectAll"):
+    check(needle in main_java, f"long-press/selection feature: {needle}")
+# Animations everywhere.
+for needle in ("animateDrawerIn", "bottomSheet", "listItemIn",
+               "slideBarIn", "animatedBar", "scalePop", "pressable",
+               "crossfade", "fadeInScreen"):
+    check(needle in all_java, f"animation helper used: {needle}")
+for anim in ("sheet_enter", "sheet_exit", "dialog_enter", "dialog_exit",
+             "screen_enter", "screen_exit"):
+    check(anim in res_names["anim"], f"anim resource {anim} exists")
+# Rich features exist as real code.
+for java_file, needles in {
+    "EditorActivity.java": ("applyHighlight", "findNext", "replaceAll",
+                            "undo", "lineNumbers"),
+    "HexActivity.java": ("PAGE_SIZE", "searchBytes", "showEditByteDialog"),
+    "ImageViewerActivity.java": ("ScaleGestureDetector", "ExifInterface",
+                                 "onFling"),
+    "ArchiveTools.java": ("SevenZOutputFile", "TarArchiveOutputStream",
+                          "XZCompressorOutputStream",
+                          "BZip2CompressorOutputStream", "testArchive"),
+    "FileOps.java": ("moveToTrash", "restoreFromTrash", "toggleBookmark",
+                     "pushRecent", "checksum"),
+    "Thumbs.java": ("createVideoThumbnail", "getPackageArchiveInfo",
+                    "LruCache"),
+    "Ui.java": ("flatRow", "bottomSheet", "RippleDrawable"),
+}.items():
+    check(java_file in java_sources, f"{java_file} present")
+    for needle in needles:
+        check(needle in java_sources.get(java_file, ""),
+              f"{java_file} contains {needle}")
+for needle in ("showStorageAnalyzer", "showDuplicateFinder",
+               "showLargeFiles", "showEmptyFolders", "showBatchRename",
+               "showTrashScreen", "showAppManagerScreen", "setDualPane",
+               "grepFile", "showSettingsScreen", "buildBreadcrumb",
+               "updateStorageBar"):
+    check(needle in main_java, f"tools feature: {needle}")
+# Archive engine dependencies pinned.
+for needle in ("commons-compress:1.25.0", "org.tukaani:xz:1.9"):
+    check(needle in gradle, f"dependency pinned: {needle}")
+check(len(res_names["drawable"]) >= 170,
+      f"{len(res_names['drawable'])} drawables (rich icon set)")
+
 # --- Workflow / docs / secrets ----------------------------------------------
 workflow_path = os.path.join(ROOT, ".github/workflows/build-pakra.yml")
 check(os.path.isfile(workflow_path), "workflow file present")
@@ -196,7 +259,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.1.0" in readme, "README version matches build")
+check("0.2.0" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
