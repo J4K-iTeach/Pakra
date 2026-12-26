@@ -64,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 4", 'versionName = "0.4.0"',
+               "versionCode = 5", 'versionName = "0.5.0"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -399,7 +399,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.4.0" in readme, "README version matches build")
+check("0.5.0" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
@@ -442,14 +442,50 @@ for fname, needles in (
             check(needle in body, f"{fname} contains {needle}")
 
 main_java_v4 = read(os.path.join(java_dir, "MainActivity.java"))
-for needle in ("Mod Studio", "APK Studio", "Binary / EXE",
-               "drawerFolder_", "drawerPinned", "Search drawer",
-               "iconForFile", "V0.4.0"):
-    check(needle in main_java_v4, f"V0.4 drawer/icon: {needle}")
-for folder in ("Storage", "Places", "Library", "APK Studio",
-               "Mod Studio", "Binary / EXE", "Tools", "Network",
-               "Platform", "Pakra"):
-    check(folder in main_java_v4, f"drawer folder {folder}")
+for needle in ("Mod Studio", "iconForFile", "V0.5.0"):
+    check(needle in main_java_v4, f"V0.5 drawer/icon: {needle}")
+# V0.5 minimal drawer: no folders/search/pins, essentials only.
+for gone in ("drawerFolder_", "drawerPinned", "Search drawer",
+             "DRAWER_FOLDERS", "drawerFolderBlock"):
+    check(gone not in main_java_v4, f"V0.5 drawer removed {gone}")
+drawer = main_java_v4[main_java_v4.index("collectDrawerItems() {"):]
+drawer = drawer[:drawer.index("private void buildDrawer()")]
+order = ["Internal Storage", "Add storage", "Downloads", "DCIM",
+         "Pictures", "Movies", "Music", "Documents", "Recent",
+         "Bookmarks", "Trash", "Apps", "Settings", "About",
+         "Check updates", "Exit"]
+pos = [drawer.index(f'"{x}"') for x in order]
+check(pos == sorted(pos), "V0.5 drawer clean sequential order")
+for tool in ("Mod Studio", "Terminal", "Vault", "FTP client",
+             "Script engine", "LAN discovery"):
+    check(tool not in drawer, f"V0.5 drawer has no tool row {tool}")
+# Reachability: every former drawer feature has a new home.
+for needle in ('openModStudio("home")', 'openModStudio("template")',
+               'openModStudio("workflow")', "showBinaryAdvanced",
+               "showSearchHistoryScreen", "showToolsScreen",
+               "showAddStorage", "showAppManagerScreen"):
+    check(needle in main_java_v4, f"V0.5 reachable: {needle}")
+check(os.path.isfile(os.path.join(ROOT, "docs/DRAWER_MAP.md")),
+      "docs/DRAWER_MAP.md mapping present")
+# Primary action first: Install before INFO in APK sheet.
+apk = main_java_v4[main_java_v4.index("private void showApkSheet"):]
+check(apk.index('"Install"') < apk.index('sectionHeader(\"INFO\")'),
+      "APK sheet Install first")
+check(apk.index('"Merge splits and install"')
+      < apk.index('sectionHeader(\"INFO\")'),
+      "Bundle sheet merge/install first")
+hold = main_java_v4[main_java_v4.index("private void showFileContextSheet"):]
+hold = hold[:hold.index("private void openEditor")]
+check(hold.index('"Install"') < hold.index('"Select"'),
+      "Hold sheet Install first")
+check(hold.index('"Extract here"') < hold.index('"Select"'),
+      "Hold sheet Extract first")
+check(hold.index('"Analyze binary"') < hold.index('"Select"'),
+      "Hold sheet Analyze first")
+check(hold.index('"Play"') < hold.index('"Select"'),
+      "Hold sheet Play first")
+check(hold.rindex('"Delete"') > hold.rindex('"Properties"'),
+      "Hold sheet Delete last")
 
 # Icon sweep: every listed extension/name must map to a logo or badge,
 # never fall through to blank. Parse LanguageIcons registrations.

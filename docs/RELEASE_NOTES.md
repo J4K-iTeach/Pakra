@@ -1,3 +1,22 @@
+# Pakra V0.5.0
+
+Clean sequential systems, based on V0.4 feedback (drawer messy
+with and without folders).
+
+- **Minimal left drawer**: places + essentials only - Internal
+  Storage, Add storage, saved storages, Downloads, DCIM, Pictures,
+  Movies, Music, Documents, Recent, Bookmarks, Trash, Apps, then
+  Settings, About, Check updates, Exit. No folders, no drawer
+  search, no pins, no tool sections
+- **Tools live on the files**: hold a file for its tools, wrench
+  for folder tools, All tools inside the wrench panel (organized
+  sections incl. Mod Studio, Packer/VirusTotal, Search history).
+  Nothing became unreachable - see docs/DRAWER_MAP.md
+- **Primary action first**: Install at the TOP of the APK sheet
+  (Merge/Install splits for bundles), Extract first for archives,
+  Analyze first for binaries, Play first for media, Open first
+  otherwise. Delete/Exit last in red, duplicates removed
+
 # Pakra V0.4.0
 
 Mod Studio + clean drawer + icon fix, based on V0.3.0 feedback.

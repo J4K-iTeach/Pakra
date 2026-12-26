@@ -3,7 +3,7 @@
 An honest, capability-by-capability comparison. MT Manager (especially
 the paid VIP tier) is the on-device benchmark; apktool is the desktop
 decode/rebuild benchmark; jadx is the decompilation benchmark. Pakra
-V0.4.0 already covers most everyday ground and beats all three in a
+V0.5.0 already covers most everyday ground and beats all three in a
 few areas (EXE/binary analysis, QR/toolbox, updater, scripts) — but
 full smali instruction editing, a true clone rewrite and jadx-grade
 decompilation are still real gaps, and this document says so plainly.
@@ -17,7 +17,7 @@ decompilation are still real gaps, and this document says so plainly.
 
 ## Capability table
 
-| Icon | Capability | MT Manager VIP / apktool / jadx | Pakra V0.4.0 | Notes |
+| Icon | Capability | MT Manager VIP / apktool / jadx | Pakra V0.5.0 | Notes |
 | :---: | --- | --- | :---: | --- |
 | <img src="https://cdn.simpleicons.org/openjdk/ED8B00" width="20" alt="DEX and smali"> | <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="Mod Studio"> | Mod Studio / mod menu | MT: no guided mod-menu workflow or template generator | ⭐ Pakra advantage | Guided analyze→patch→inject→overlay-menu→rebuild→re-sign, compilable overlay mod-menu project generator, smali hook snippets, inject dex/.so/assets. Honest: overlay service must be declared in host manifest; re-sign required |
 | DEX / smali | MT: full smali editor + assembler. apktool: full smali decode/rebuild. jadx: Java decompile | 🟡 Partial | Classes/strings/methods, smali-like signature view, pseudo-Java view, xref/find-usages, search, repair, compare, exact-length string replace with checksum/signature fix. **Missing:** full smali instruction editing/reassembling and jadx-grade decompile — both Next on the roadmap |

@@ -3,7 +3,7 @@
 Pakra grows in honest phases: analysis first, editing second, and
 nothing is claimed in the app or README before it really works.
 This roadmap tracks what is **Done**, what is **Partial** (real in
-V0.4.0, with stated limits), what is **Next**, and what is **Later**,
+V0.5.0, with stated limits), what is **Next**, and what is **Later**,
 with why each item matters and a rough effort/risk note. See also
 [MT_GAP_ANALYSIS.md](MT_GAP_ANALYSIS.md) for the capability-by-capability
 comparison against MT Manager VIP, apktool and jadx.
@@ -14,12 +14,12 @@ comparison against MT Manager VIP, apktool and jadx.
 
 ---
 
-## ✅ Done (V0.4.0)
+## ✅ Done (V0.5.0)
 
 | Icon | Feature | Why it matters | Effort / Risk |
 | :---: | --- | --- | --- |
 | <img src="https://cdn.simpleicons.org/materialdesign/DC2626" width="20" alt="Flat UI"> | <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="Mod Studio"> | **Mod Studio** — guided modding workflow, inject dex/.so/assets, string patcher, smali hook generator, overlay mod-menu project generator, rebuild+re-sign pipeline | Modders/ethical hackers get the full analyze→patch→inject→menu→resign loop on-device, honestly labeled | Done / Medium |
-| <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="Clean drawer folders"> | **Clean drawer folders** — collapsible sections, search, hold-to-pin | No clutter; every tool in its folder | Done / Low |
+| <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="Clean drawer folders"> | **Minimal clean drawer** — places + essentials only; tools on files/wrench/All tools | No clutter, nothing unreachable (docs/DRAWER_MAP.md) | Done / Low |
 | <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="816-extension icon sweep"> | **816-extension icon sweep** — never-blank logos/badges, dark/light visible | .md/.json fixed; every format recognizable | Done / Low |
 | Flat hold-first UI, no three-dots button anywhere, compact floating tools panel (≤45% height), animations everywhere | Every tool reachable by holding a file; files stay visible; professional feel, not a LITE utility | Done / Low |
 | <img src="https://cdn.simpleicons.org/python/3776AB" width="20" alt="Language icons"> | Automatic coding-language icons (~200 extensions, real logos) | `.py` shows Python, `.kt` shows Kotlin — instant recognition | Done / Low |

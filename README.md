@@ -8,7 +8,7 @@
 
 **Hold any file. Every tool is there. No three-dots button anywhere.**
 
-[![Version](https://img.shields.io/badge/version-0.4.0-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Version](https://img.shields.io/badge/version-0.5.0-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/J4K-iTeach/Pakra?label=release&style=for-the-badge&color=7C2D12)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
@@ -21,7 +21,7 @@
 
 <br>
 
-[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.4.0%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.5.0%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 
 **[⬇ Download the latest Pakra APK](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)** · Android 8.0+ · Universal APK for all architectures · Installs over previous versions (same permanent signing)
 
@@ -77,7 +77,7 @@ folder tools.
 | <img src="https://cdn.simpleicons.org/magisk/00AF9C" width="20" alt="Shizuku"> | **Shizuku support** | Shizuku detection, binder and permission request, privileged shell (uid 2000, or root when Shizuku itself was root-started) and a step-by-step setup guide — elevated access without full root |
 | <img src="https://cdn.simpleicons.org/syncthing/0891D1" width="20" alt="Transfer queue"> | **Transfer queue** | Queued copies and moves with pause/resume/cancel, per-transfer progress and conflict policies (skip, replace, rename) |
 | <img src="https://cdn.simpleicons.org/fdroid/1976D2" width="20" alt="Add storage"> | **Add storage setup** | One setup place: external, `Android/data`, `Android/obb`, any folder, root, Shizuku, FTP, SFTP, WebDAV and SMB — no dead drawer entries |
-| <img src="https://cdn.simpleicons.org/materialdesignicons/2196F3" width="20" alt="Settings"> | <img src="https://cdn.simpleicons.org/files/EF4444" width="20" alt="Drawer folders"> | **Clean drawer folders** | Collapsible folder sections (Storage, Places, Library, APK Studio, Mod Studio, Binary/EXE, Tools, Network, Platform, Pakra) with animated expand/collapse, remembered state, drawer search, and hold-to-pin favorites |
+| <img src="https://cdn.simpleicons.org/materialdesignicons/2196F3" width="20" alt="Settings"> | <img src="https://cdn.simpleicons.org/files/EF4444" width="20" alt="Drawer folders"> | **Minimal clean drawer** | Places and essentials only (Internal Storage, Add storage, Downloads, DCIM, Pictures, Movies, Music, Documents, Recent, Bookmarks, Trash, Apps, Settings, About, Check updates, Exit). Tools live on the files: hold a file, the wrench folder-tools panel, and All tools inside it |
 | **Complete Settings** | General, Interface, File list, Editor, Archives, Storage, Root, Network, Security, Maintenance and About — every row functional and persisted, including a hide-tools option and settings export/import backup |
 | <img src="https://cdn.simpleicons.org/notion/000000" width="20" alt="About"> | **Rich About screen** | Big logo, feature grid, stats, credits and links — no plain-text About page |
 | <img src="https://cdn.simpleicons.org/obsidian/7C3AED" width="20" alt="Themes"> | **Dark & light themes** | Same layout in both themes, only colors change |
@@ -98,7 +98,7 @@ folder tools.
 | <img src="https://cdn.simpleicons.org/alacritty/F46D01" width="20" alt="Terminal"> | **Terminal** | Persistent shell with command history and quick commands |
 | <img src="https://cdn.simpleicons.org/linux/FCC624" width="20" alt="Root shell"> | **Root shell** | Full `su` shell when the device is rooted |
 | <img src="https://cdn.simpleicons.org/wireshark/1679A7" width="20" alt="Logcat"> | **Logcat viewer** | Live logcat stream with filtering |
-| <img src="https://cdn.simpleicons.org/rclone/3F79AD" width="20" alt="Network storages"> | **Network clients in drawer** | FTP, SFTP, WebDAV and SMB connect entries beside local storages, with the last host remembered |
+| <img src="https://cdn.simpleicons.org/rclone/3F79AD" width="20" alt="Network storages"> | **Network clients** | FTP, SFTP, WebDAV and SMB from Add storage / All tools, with the last host remembered |
 
 ### 📦 APK & Binary Analysis
 
@@ -135,7 +135,7 @@ folder tools.
 | <img src="https://cdn.simpleicons.org/git/F05032" width="20" alt="DLL dependency tree"> | **DLL dependency tree** | See which DLLs an executable depends on, as a tree |
 | <img src="https://cdn.simpleicons.org/markdown/000000" width="20" alt="Binary HTML report"> | **Binary HTML report** | Export a shareable HTML analysis report for an EXE/DLL/ELF file |
 
-### 🕹️ Mod Studio (V0.4.0)
+### 🕹️ Mod Studio
 
 Built for modders and ethical hackers working on apps they own or have
 permission to modify. Modified APKs must be re-signed, and some apps
