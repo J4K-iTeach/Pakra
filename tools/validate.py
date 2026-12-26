@@ -64,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 6", 'versionName = "0.5.1"',
+               "versionCode = 7", 'versionName = "0.5.2"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -399,7 +399,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.5.1" in readme, "README version matches build")
+check("0.5.2" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
@@ -442,7 +442,7 @@ for fname, needles in (
             check(needle in body, f"{fname} contains {needle}")
 
 main_java_v4 = read(os.path.join(java_dir, "MainActivity.java"))
-for needle in ("Mod Studio", "iconForFile", "V0.5.1"):
+for needle in ("Mod Studio", "iconForFile", "V0.5.2"):
     check(needle in main_java_v4, f"V0.5 drawer/icon: {needle}")
 # V0.5 minimal drawer: no folders/search/pins, essentials only.
 for gone in ("drawerFolder_", "drawerPinned", "Search drawer",
@@ -524,3 +524,12 @@ if errors:
         print(" -", e)
     sys.exit(1)
 print("All Pakra preflight checks passed.")
+
+# V0.5.2 accurate picture zoom.
+viewer = read("app/src/main/java/com/j4k/pakra/ImageViewerActivity.java")
+for needle in ("baseFit", "zoomAround", "clampTranslate",
+               "onScaleEnd", "animateZoomTo", "activePointerId",
+               "ACTION_POINTER_UP"):
+    check(needle in viewer, f"V0.5.2 zoom: {needle}")
+check("Math.max(0.5f, Math.min(8f" not in viewer,
+      "V0.5.2 zoom: no absolute scale clamp")

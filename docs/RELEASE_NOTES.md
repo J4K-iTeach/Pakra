@@ -1,4 +1,12 @@
-# Pakra V0.5.1
+# Pakra V0.5.2
+
+- Breadcrumb shows Internal Storage, never /storage/emulated/0.
+- Picture zoom fixed accurately: relative zoom from fit (1x-8x),
+  pinch and double-tap zoom around your fingers/tap point, pan
+  clamped to image bounds, snap back to fit, no jump when a
+  finger lifts, swipe next/previous only at fit zoom.
+
+# Pakra V0.5.2
 
 - Add storage / hold tools panel now truly floats: wraps content,
   gap on all sides, no fixed-height container.

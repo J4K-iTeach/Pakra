@@ -672,12 +672,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** User-facing path: never show /storage/emulated/0. */
+    private String displayPath(File file) {
+        String path = file.getAbsolutePath();
+        String root = Environment.getExternalStorageDirectory()
+                .getAbsolutePath();
+        if (path.equals(root)) return "Internal Storage";
+        if (path.startsWith(root + "/")) {
+            return "Internal Storage/" + path.substring(root.length() + 1);
+        }
+        return path;
+    }
+
     private void updatePaneLabels() {
         paneA.paneLabel.setText((activePane == 0 ? "● " : "○ ")
-                + paneA.dir.getAbsolutePath());
+                + displayPath(paneA.dir));
         paneA.paneLabel.setTextColor(activePane == 0 ? ui.accent : ui.muted);
         paneB.paneLabel.setText((activePane == 1 ? "● " : "○ ")
-                + paneB.dir.getAbsolutePath());
+                + displayPath(paneB.dir));
         paneB.paneLabel.setTextColor(activePane == 1 ? ui.accent : ui.muted);
         paneA.paneLabel.setVisibility(dualPane ? View.VISIBLE : View.GONE);
         paneB.paneLabel.setVisibility(dualPane ? View.VISIBLE : View.GONE);
@@ -767,14 +779,19 @@ public class MainActivity extends Activity {
         File dir = currentDir();
         List<File> chain = new ArrayList<>();
         File cursor = dir;
+        String internalRoot = Environment.getExternalStorageDirectory()
+                .getAbsolutePath();
         while (cursor != null) {
             chain.add(0, cursor);
+            if (cursor.getAbsolutePath().equals(internalRoot)) break;
             cursor = cursor.getParentFile();
         }
         for (int i = 0; i < chain.size(); i++) {
             final File segment = chain.get(i);
-            String label = segment.getName().isEmpty()
-                    ? "/" : segment.getName();
+            String label = segment.getAbsolutePath().equals(internalRoot)
+                    ? "Internal Storage"
+                    : segment.getName().isEmpty()
+                    ? "Root" : segment.getName();
             boolean last = i == chain.size() - 1;
             addCrumb(label, last, () -> goTo(segment));
             if (!last) addCrumbSeparator();
@@ -1467,7 +1484,7 @@ public class MainActivity extends Activity {
         items.add(new DrawerItem(R.drawable.ic_settings, "Settings", "",
                 this::showSettingsScreen));
         items.add(new DrawerItem(R.drawable.ic_info, "About",
-                "Pakra V0.5.1", this::showAboutScreen));
+                "Pakra V0.5.2", this::showAboutScreen));
         items.add(new DrawerItem(R.drawable.ic_refresh, "Check updates",
                 "", this::showUpdaterScreen));
         items.add(new DrawerItem(R.drawable.ic_close, "Exit", "",
@@ -1497,7 +1514,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.5.1",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.5.2",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1723,7 +1740,7 @@ public class MainActivity extends Activity {
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.5.1",
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.5.2",
                 this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
@@ -1857,7 +1874,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAboutScreen() {
-        LinearLayout content = overlayScreen("About Pakra", "V0.5.1");
+        LinearLayout content = overlayScreen("About Pakra", "V0.5.2");
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
@@ -1880,7 +1897,7 @@ public class MainActivity extends Activity {
         tagline.setGravity(Gravity.CENTER);
         tagline.setPadding(0, ui.dp(4), 0, 0);
         hero.addView(tagline);
-        TextView version = ui.text("Version 0.5.1  -  com.j4k.pakra",
+        TextView version = ui.text("Version 0.5.2  -  com.j4k.pakra",
                 12, Color.WHITE, true);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, ui.dp(10), 0, 0);
@@ -5597,7 +5614,7 @@ public class MainActivity extends Activity {
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.5.1");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.5.2");
         String theme = prefs.getString("theme", "system");
 
         content.addView(ui.sectionHeader("GENERAL"));
@@ -5999,7 +6016,7 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.5.1 - powered by J4K iTeach, Inc.", null, ui.accent,
+                "V0.5.2 - powered by J4K iTeach, Inc.", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();
@@ -7089,7 +7106,7 @@ public class MainActivity extends Activity {
 
     private void showUpdaterScreen() {
         LinearLayout content = overlayScreen("Updates",
-                "Pakra V0.5.1 installed");
+                "Pakra V0.5.2 installed");
         TextView note = overlayNote(content,
                 "Checking GitHub for the latest release...");
         ui.pulse(note);
@@ -7098,7 +7115,7 @@ public class MainActivity extends Activity {
                 Updater.UpdateInfo info = Updater.checkLatest();
                 uiHandler.post(() -> {
                     content.removeView(note);
-                    boolean newer = info.isNewerThan("0.5.1");
+                    boolean newer = info.isNewerThan("0.5.2");
                     overlayNote(content, (newer
                             ? "Update available: " : "Latest release: ")
                             + info.name

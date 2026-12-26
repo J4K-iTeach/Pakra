@@ -1,5 +1,6 @@
 package com.j4k.pakra;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -46,9 +47,19 @@ public class ImageViewerActivity extends Activity {
     private LinearLayout topBar;
     private LinearLayout bottomBar;
     private boolean chromeVisible = true;
-    private float scale = 1f;
+    /** Fit scale for current image/view; absolute scale = baseFit * zoom. */
+    private float baseFit = 1f;
+    /** Relative zoom: 1 = fit to screen, max 8. Pinch may undershoot
+     *  slightly below 1, then snaps back to 1 on release. */
+    private float zoom = 1f;
     private float translateX;
     private float translateY;
+    private int imgW;
+    private int imgH;
+    private int activePointerId = MotionEvent.INVALID_POINTER_ID;
+    private float lastFocusX;
+    private float lastFocusY;
+    private ValueAnimator zoomAnimator;
     private final Matrix matrix = new Matrix();
     private ScaleGestureDetector scaleDetector;
     private GestureDetector gestureDetector;
@@ -157,11 +168,32 @@ public class ImageViewerActivity extends Activity {
         scaleDetector = new ScaleGestureDetector(this,
                 new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                     @Override
-                    public boolean onScale(ScaleGestureDetector detector) {
-                        scale = Math.max(0.5f, Math.min(8f,
-                                scale * detector.getScaleFactor()));
-                        applyMatrix();
+                    public boolean onScaleBegin(ScaleGestureDetector d) {
+                        cancelZoomAnimation();
+                        lastFocusX = d.getFocusX();
+                        lastFocusY = d.getFocusY();
                         return true;
+                    }
+
+                    @Override
+                    public boolean onScale(ScaleGestureDetector d) {
+                        // Two-finger pan: follow focus movement.
+                        translateX += d.getFocusX() - lastFocusX;
+                        translateY += d.getFocusY() - lastFocusY;
+                        lastFocusX = d.getFocusX();
+                        lastFocusY = d.getFocusY();
+                        float target = clamp(zoom * d.getScaleFactor(),
+                                0.85f, 8f);
+                        zoomAround(d.getFocusX(), d.getFocusY(), target);
+                        return true;
+                    }
+
+                    @Override
+                    public void onScaleEnd(ScaleGestureDetector d) {
+                        if (zoom < 1f) {
+                            animateZoomTo(1f, imageView.getWidth() / 2f,
+                                    imageView.getHeight() / 2f);
+                        }
                     }
                 });
         gestureDetector = new GestureDetector(this,
@@ -174,19 +206,15 @@ public class ImageViewerActivity extends Activity {
 
                     @Override
                     public boolean onDoubleTap(MotionEvent e) {
-                        scale = scale > 1.2f ? 1f : 2.5f;
-                        if (scale == 1f) {
-                            translateX = 0;
-                            translateY = 0;
-                        }
-                        applyMatrixAnimated();
+                        float target = zoom > 1.05f ? 1f : 2.5f;
+                        animateZoomTo(target, e.getX(), e.getY());
                         return true;
                     }
 
                     @Override
                     public boolean onFling(MotionEvent e1, MotionEvent e2,
                                            float velocityX, float velocityY) {
-                        if (scale <= 1.05f && Math.abs(velocityX) > 700
+                        if (zoom <= 1.01f && Math.abs(velocityX) > 700
                                 && Math.abs(velocityX)
                                 > Math.abs(velocityY) * 1.6f) {
                             step(velocityX < 0 ? 1 : -1);
@@ -199,18 +227,62 @@ public class ImageViewerActivity extends Activity {
         imageView.setOnTouchListener((v, event) -> {
             scaleDetector.onTouchEvent(event);
             gestureDetector.onTouchEvent(event);
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                cancelZoomAnimation();
+                activePointerId = event.getPointerId(0);
                 lastTouchX = event.getX();
                 lastTouchY = event.getY();
-            } else if (event.getAction() == MotionEvent.ACTION_MOVE
-                    && event.getPointerCount() == 1 && scale > 1.05f) {
-                translateX += event.getX() - lastTouchX;
-                translateY += event.getY() - lastTouchY;
-                lastTouchX = event.getX();
-                lastTouchY = event.getY();
-                applyMatrix();
+            } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                // Second finger: pinch takes over, no pan jump.
+                int idx = event.getActionIndex();
+                lastTouchX = event.getX(idx);
+                lastTouchY = event.getY(idx);
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                int idx = event.findPointerIndex(activePointerId);
+                if (idx >= 0 && event.getPointerCount() == 1
+                        && !scaleDetector.isInProgress()
+                        && zoom > 1.001f) {
+                    translateX += event.getX(idx) - lastTouchX;
+                    translateY += event.getY(idx) - lastTouchY;
+                    clampTranslate();
+                    applyMatrix();
+                }
+                if (idx >= 0) {
+                    lastTouchX = event.getX(idx);
+                    lastTouchY = event.getY(idx);
+                }
+            } else if (action == MotionEvent.ACTION_POINTER_UP) {
+                int idx = event.getActionIndex();
+                if (event.getPointerId(idx) == activePointerId) {
+                    // Hand over to remaining finger at its current
+                    // position so panning continues without a jump.
+                    int other = idx == 0 ? 1 : 0;
+                    if (other < event.getPointerCount()) {
+                        activePointerId = event.getPointerId(other);
+                        lastTouchX = event.getX(other);
+                        lastTouchY = event.getY(other);
+                    }
+                }
+            } else if (action == MotionEvent.ACTION_UP
+                    || action == MotionEvent.ACTION_CANCEL) {
+                activePointerId = MotionEvent.INVALID_POINTER_ID;
+                if (zoom < 1f) {
+                    animateZoomTo(1f, imageView.getWidth() / 2f,
+                            imageView.getHeight() / 2f);
+                }
             }
             return true;
+        });
+        imageView.addOnLayoutChangeListener((v, l, t, r, b,
+                ol, ot, orr, ob) -> {
+            if ((r - l) != (orr - ol) || (b - t) != (ob - ot)) {
+                if (zoom <= 1.001f) fitToScreen();
+                else {
+                    clampTranslate();
+                    applyMatrix();
+                }
+            }
         });
 
         setContentView(root);
@@ -277,63 +349,105 @@ public class ImageViewerActivity extends Activity {
         return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
     }
 
+    private float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private float absoluteScale() {
+        return baseFit * zoom;
+    }
+
     private void fitToScreen() {
         if (imageView.getDrawable() == null) return;
         int viewW = imageView.getWidth();
         int viewH = imageView.getHeight();
-        int imgW = imageView.getDrawable().getIntrinsicWidth();
-        int imgH = imageView.getDrawable().getIntrinsicHeight();
+        imgW = imageView.getDrawable().getIntrinsicWidth();
+        imgH = imageView.getDrawable().getIntrinsicHeight();
         if (viewW == 0 || viewH == 0 || imgW <= 0 || imgH <= 0) return;
-        float fit = Math.min((float) viewW / imgW, (float) viewH / imgH);
-        scale = fit;
-        translateX = (viewW - imgW * fit) / 2f;
-        translateY = (viewH - imgH * fit) / 2f;
+        baseFit = Math.min((float) viewW / imgW, (float) viewH / imgH);
+        zoom = 1f;
+        translateX = (viewW - imgW * baseFit) / 2f;
+        translateY = (viewH - imgH * baseFit) / 2f;
         applyMatrix();
     }
 
+    /** Keep image covering/centered: if scaled image is smaller than
+     *  the view on an axis it stays centered on that axis, otherwise
+     *  translation is clamped so no empty gap shows. */
+    private void clampTranslate() {
+        if (imgW <= 0 || imgH <= 0) return;
+        float scaledW = imgW * absoluteScale();
+        float scaledH = imgH * absoluteScale();
+        int viewW = imageView.getWidth();
+        int viewH = imageView.getHeight();
+        translateX = scaledW <= viewW ? (viewW - scaledW) / 2f
+                : clamp(translateX, viewW - scaledW, 0f);
+        translateY = scaledH <= viewH ? (viewH - scaledH) / 2f
+                : clamp(translateY, viewH - scaledH, 0f);
+    }
+
+    /** Zoom keeping the image point under (focusX, focusY) fixed. */
+    private void zoomAround(float focusX, float focusY, float targetZoom) {
+        if (zoom <= 0f) zoom = 1f;
+        float ratio = targetZoom / zoom;
+        translateX = focusX - (focusX - translateX) * ratio;
+        translateY = focusY - (focusY - translateY) * ratio;
+        zoom = targetZoom;
+        clampTranslate();
+        applyMatrix();
+    }
+
+    private void cancelZoomAnimation() {
+        if (zoomAnimator != null) {
+            zoomAnimator.cancel();
+            zoomAnimator = null;
+        }
+    }
+
+    private void animateZoomTo(float targetZoom, float focusX,
+                               float focusY) {
+        cancelZoomAnimation();
+        if (!ui.animations) {
+            zoomAround(focusX, focusY, targetZoom);
+            return;
+        }
+        final float startZoom = zoom;
+        final float startX = translateX;
+        final float startY = translateY;
+        float ratio = zoom <= 0f ? 1f : targetZoom / zoom;
+        final float endX = focusX - (focusX - translateX) * ratio;
+        final float endY = focusY - (focusY - translateY) * ratio;
+        zoomAnimator = ValueAnimator.ofFloat(0f, 1f);
+        zoomAnimator.setDuration(260);
+        zoomAnimator.addUpdateListener(a -> {
+            float t = (Float) a.getAnimatedValue();
+            float eased = 1f - (1f - t) * (1f - t);
+            zoom = startZoom + (targetZoom - startZoom) * eased;
+            translateX = startX + (endX - startX) * eased;
+            translateY = startY + (endY - startY) * eased;
+            clampTranslate();
+            applyMatrix();
+        });
+        zoomAnimator.start();
+    }
+
     private void resetTransformValues() {
-        scale = 1f;
+        cancelZoomAnimation();
+        zoom = 1f;
         translateX = 0;
         translateY = 0;
     }
 
     private void resetTransform() {
-        imageView.post(this::fitToScreen);
+        animateZoomTo(1f, imageView.getWidth() / 2f,
+                imageView.getHeight() / 2f);
     }
 
     private void applyMatrix() {
         matrix.reset();
-        matrix.postScale(scale, scale);
+        matrix.postScale(absoluteScale(), absoluteScale());
         matrix.postTranslate(translateX, translateY);
         imageView.setImageMatrix(matrix);
-    }
-
-    private void applyMatrixAnimated() {
-        if (!ui.animations) {
-            fitOrCenter();
-            return;
-        }
-        imageView.animate().scaleX(0.98f).scaleY(0.98f).setDuration(120)
-                .withEndAction(() -> {
-                    fitOrCenter();
-                    imageView.animate().scaleX(1f).scaleY(1f)
-                            .setDuration(220).start();
-                }).start();
-    }
-
-    private void fitOrCenter() {
-        if (scale <= 1.05f) {
-            fitToScreen();
-        } else {
-            // Zoom around center from fitted position.
-            if (imageView.getDrawable() != null) {
-                int imgW = imageView.getDrawable().getIntrinsicWidth();
-                int imgH = imageView.getDrawable().getIntrinsicHeight();
-                translateX = (imageView.getWidth() - imgW * scale) / 2f;
-                translateY = (imageView.getHeight() - imgH * scale) / 2f;
-            }
-            applyMatrix();
-        }
     }
 
     private void toggleChrome() {
