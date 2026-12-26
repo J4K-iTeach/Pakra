@@ -848,7 +848,7 @@ public class MediaPlayerActivity extends Activity {
     private static void releaseRetriever(MediaMetadataRetriever retriever) {
         try {
             retriever.release();
-        } catch (RuntimeException ignored) {
+        } catch (Exception ignored) {
             // Already released.
         }
     }
