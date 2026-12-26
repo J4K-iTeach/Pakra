@@ -2976,16 +2976,17 @@ public class MainActivity extends Activity {
                                     + " x " + group.size()));
                     for (int i = 0; i < group.size(); i++) {
                         final File f = group.get(i);
+                        final boolean keep = i == 0;
                         content.addView(ui.flatRow(
-                                i == 0 ? R.drawable.ic_check
+                                keep ? R.drawable.ic_check
                                         : R.drawable.ic_duplicate,
                                 f.getName(),
                                 f.getParentFile() == null ? ""
                                         : f.getParentFile()
                                                 .getAbsolutePath(),
-                                i == 0 ? "keep" : "trash", ui.accent,
+                                keep ? "keep" : "trash", ui.accent,
                                 () -> {
-                                    if (i == 0) {
+                                    if (keep) {
                                         toast("This is the kept copy");
                                         return;
                                     }
