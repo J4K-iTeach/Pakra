@@ -406,7 +406,7 @@ public final class Ui {
         bgDrawable.setColor(surface);
         bgDrawable.setCornerRadius(dp(22));
         root.setBackground(bgDrawable);
-        root.setElevation(dp(12));
+        root.setElevation(dp(18));
         root.setPadding(0, dp(8), 0, dp(10));
 
         View handle = new View(activity);
@@ -435,14 +435,22 @@ public final class Ui {
             root.addView(sub);
         }
 
-        ScrollView scroll = new ScrollView(activity);
+        final int maxHeight = (int) (activity.getResources()
+                .getDisplayMetrics().heightPixels * 0.45f);
+        ScrollView scroll = new ScrollView(activity) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                int capped = MeasureSpec.makeMeasureSpec(maxHeight,
+                        MeasureSpec.AT_MOST);
+                super.onMeasure(widthSpec, capped);
+            }
+        };
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(content);
-        int maxHeight = (int) (activity.getResources().getDisplayMetrics()
-                .heightPixels * 0.45f);
         root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, maxHeight));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         dialog.setContentView(root);
         Window window = dialog.getWindow();
@@ -454,7 +462,7 @@ public final class Ui {
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
             android.view.WindowManager.LayoutParams params =
                     window.getAttributes();
-            params.y = dp(14);
+            params.y = dp(18);
             params.dimAmount = 0.12f;
             window.setAttributes(params);
             window.setWindowAnimations(animations

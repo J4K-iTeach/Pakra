@@ -1,3 +1,10 @@
+# Pakra V0.5.1
+
+- Add storage / hold tools panel now truly floats: wraps content,
+  gap on all sides, no fixed-height container.
+- Drawer folder shortcuts removed (Downloads, DCIM, Pictures, Movies,
+  Music, Documents) — essentials only, clean and simple.
+
 # Pakra V0.5.0
 
 Clean sequential systems, based on V0.4 feedback (drawer messy

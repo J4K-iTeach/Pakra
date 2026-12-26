@@ -64,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 5", 'versionName = "0.5.0"',
+               "versionCode = 6", 'versionName = "0.5.1"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -399,7 +399,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.5.0" in readme, "README version matches build")
+check("0.5.1" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
@@ -442,7 +442,7 @@ for fname, needles in (
             check(needle in body, f"{fname} contains {needle}")
 
 main_java_v4 = read(os.path.join(java_dir, "MainActivity.java"))
-for needle in ("Mod Studio", "iconForFile", "V0.5.0"):
+for needle in ("Mod Studio", "iconForFile", "V0.5.1"):
     check(needle in main_java_v4, f"V0.5 drawer/icon: {needle}")
 # V0.5 minimal drawer: no folders/search/pins, essentials only.
 for gone in ("drawerFolder_", "drawerPinned", "Search drawer",
@@ -450,13 +450,13 @@ for gone in ("drawerFolder_", "drawerPinned", "Search drawer",
     check(gone not in main_java_v4, f"V0.5 drawer removed {gone}")
 drawer = main_java_v4[main_java_v4.index("collectDrawerItems() {"):]
 drawer = drawer[:drawer.index("private void buildDrawer()")]
-order = ["Internal Storage", "Add storage", "Downloads", "DCIM",
-         "Pictures", "Movies", "Music", "Documents", "Recent",
+order = ["Internal Storage", "Add storage", "Recent",
          "Bookmarks", "Trash", "Apps", "Settings", "About",
          "Check updates", "Exit"]
 pos = [drawer.index(f'"{x}"') for x in order]
 check(pos == sorted(pos), "V0.5 drawer clean sequential order")
-for tool in ("Mod Studio", "Terminal", "Vault", "FTP client",
+for tool in ("Downloads", "DCIM", "Pictures", "Movies", "Music",
+             "Documents", "Mod Studio", "Terminal", "Vault", "FTP client",
              "Script engine", "LAN discovery"):
     check(tool not in drawer, f"V0.5 drawer has no tool row {tool}")
 # Reachability: every former drawer feature has a new home.
