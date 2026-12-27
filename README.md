@@ -354,6 +354,6 @@ Gson, jcifs-ng, Rhino, ZXing and the Shizuku API; see
 
 **Pakra** — hold any file, every tool is there.
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach
 
 </div>

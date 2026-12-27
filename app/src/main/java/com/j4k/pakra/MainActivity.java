@@ -1977,7 +1977,7 @@ public class MainActivity extends Activity {
 
         content.addView(ui.sectionHeader("CREDITS"));
         content.addView(ui.flatRow(R.drawable.ic_star, "Powered by",
-                "J4K iTeach, Inc.", null, ui.accent, null));
+                "J4K iTeach", null, ui.accent, null));
         content.addView(ui.flatRow(R.drawable.ic_info, "Open source",
                 "Commons Compress, BouncyCastle, apksig, Commons Net, "
                         + "JSch, Gson, ZXing, Shizuku, jcifs-ng, Rhino, "
@@ -6016,7 +6016,7 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.5.2 - powered by J4K iTeach, Inc.", null, ui.accent,
+                "V0.5.2 - powered by J4K iTeach", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();

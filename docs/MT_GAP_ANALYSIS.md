@@ -65,4 +65,4 @@ decompilation are still real gaps, and this document says so plainly.
 
 Details, effort and risk for each: [FEATURE_ROADMAP.md](FEATURE_ROADMAP.md).
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach

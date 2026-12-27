@@ -127,4 +127,4 @@ comparison against MT Manager VIP, apktool and jadx.
 5. **Fast on real phones.** New engines must not make everyday
    browsing heavy; heavy work runs in the background.
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach

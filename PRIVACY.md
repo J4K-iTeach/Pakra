@@ -16,4 +16,4 @@ or tracking.
 - When you open or share a file, only that file is handed to the app
   you chose, through Android's standard sharing mechanism.
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach

@@ -122,7 +122,7 @@ Huge platform upgrade based on V0.2.0 feedback.
 Android 8.0 and above. Universal APK for all architectures.
 Installs over V0.2.0 with the same permanent signing.
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach
 
 ---
 
@@ -183,4 +183,4 @@ Shizuku/SMB/clone attempts are no longer roadmap-only).
 Android 8.0 and above. Universal APK for all architectures.
 Installs over previous versions with the same permanent signing.
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach
