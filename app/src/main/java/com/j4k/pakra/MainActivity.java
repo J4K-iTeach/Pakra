@@ -5,6 +5,8 @@ import android.animation.AnimatorListenerAdapter;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ComponentName;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +14,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.Signature;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -24,10 +27,14 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.DragAndDropPermissions;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -144,6 +151,7 @@ public class MainActivity extends Activity {
     private boolean haptics = true;
     private boolean vaultUnlocked;
 
+    private View rootView;
     private TextView titleText;
     private TextView summaryText;
     private LinearLayout breadcrumbRow;
@@ -415,7 +423,9 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
         root.setBackgroundColor(ui.bg);
+        root.setOnDragListener(dropListener(this::currentDir, root));
 
         LinearLayout main = new LinearLayout(this);
         main.setOrientation(LinearLayout.VERTICAL);
@@ -653,7 +663,7 @@ public class MainActivity extends Activity {
                     if (pos >= pane.items.size()) return true;
                     if (haptics) ui.haptic(view);
                     ui.scalePop(view);
-                    onItemLongPress(pane.items.get(pos));
+                    onItemLongPress(pane.items.get(pos), view);
                     return true;
                 };
         pane.listView.setOnItemClickListener(click);
@@ -670,6 +680,13 @@ public class MainActivity extends Activity {
             showFolderTools();
             return true;
         });
+        // Drop target: this pane's folder (other pane in dual mode,
+        // empty area, and incoming drags from other apps).
+        View.OnDragListener paneDrop =
+                dropListener(() -> pane.dir, pane.container);
+        pane.container.setOnDragListener(paneDrop);
+        pane.emptyText.setOnDragListener(paneDrop);
+        pane.paneLabel.setOnDragListener(paneDrop);
     }
 
     /** User-facing path: never show /storage/emulated/0. */
@@ -793,7 +810,7 @@ public class MainActivity extends Activity {
                     : segment.getName().isEmpty()
                     ? "Root" : segment.getName();
             boolean last = i == chain.size() - 1;
-            addCrumb(label, last, () -> goTo(segment));
+            addCrumb(label, last, () -> goTo(segment), segment);
             if (!last) addCrumbSeparator();
         }
         breadcrumbRow.setOnLongClickListener(v -> {
@@ -803,6 +820,11 @@ public class MainActivity extends Activity {
     }
 
     private void addCrumb(String label, boolean current, Runnable action) {
+        addCrumb(label, current, action, null);
+    }
+
+    private void addCrumb(String label, boolean current, Runnable action,
+                          File dropDir) {
         TextView crumb = ui.text(label, 13,
                 current ? ui.accent : ui.muted, current);
         crumb.setSingleLine(true);
@@ -812,6 +834,9 @@ public class MainActivity extends Activity {
             crumb.setClickable(true);
             crumb.setOnClickListener(v -> action.run());
             ui.pressable(crumb);
+        }
+        if (dropDir != null) {
+            crumb.setOnDragListener(dropListener(() -> dropDir, crumb));
         }
         breadcrumbRow.addView(crumb);
         ui.fadeSlideIn(crumb, breadcrumbRow.getChildCount() * 24L);
@@ -947,6 +972,10 @@ public class MainActivity extends Activity {
             }
             row.addView(texts);
 
+            if (item.file != null) {
+                final File dropDest = item.dir ? item.file : pane.dir;
+                row.setOnDragListener(dropListener(() -> dropDest, row));
+            }
             if (animateNextLoad && !pane.animatedPositions.contains(position)) {
                 pane.animatedPositions.add(position);
                 ui.listItemIn(row, position);
@@ -1484,7 +1513,7 @@ public class MainActivity extends Activity {
         items.add(new DrawerItem(R.drawable.ic_settings, "Settings", "",
                 this::showSettingsScreen));
         items.add(new DrawerItem(R.drawable.ic_info, "About",
-                "Pakra V0.5.2", this::showAboutScreen));
+                "Pakra V0.6.0", this::showAboutScreen));
         items.add(new DrawerItem(R.drawable.ic_refresh, "Check updates",
                 "", this::showUpdaterScreen));
         items.add(new DrawerItem(R.drawable.ic_close, "Exit", "",
@@ -1514,7 +1543,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.5.2",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.0",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1740,7 +1769,7 @@ public class MainActivity extends Activity {
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.5.2",
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.0",
                 this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
@@ -1874,7 +1903,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAboutScreen() {
-        LinearLayout content = overlayScreen("About Pakra", "V0.5.2");
+        LinearLayout content = overlayScreen("About Pakra", "V0.6.0");
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
@@ -1897,7 +1926,7 @@ public class MainActivity extends Activity {
         tagline.setGravity(Gravity.CENTER);
         tagline.setPadding(0, ui.dp(4), 0, 0);
         hero.addView(tagline);
-        TextView version = ui.text("Version 0.5.2  -  com.j4k.pakra",
+        TextView version = ui.text("Version 0.6.0  -  com.j4k.pakra",
                 12, Color.WHITE, true);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, ui.dp(10), 0, 0);
@@ -2052,6 +2081,7 @@ public class MainActivity extends Activity {
             return;
         }
         FileOps.pushRecent(this, file.getAbsolutePath());
+        if (openWithAssociation(file)) return;
         String kind = ArchiveTools.archiveKind(file);
         String ext = extOf(file);
         if (isApkFile(file)) {
@@ -2076,18 +2106,26 @@ public class MainActivity extends Activity {
         } else if (isTextLike(file)) {
             openEditor(file);
         } else {
-            openFileExternal(file);
+            showOpenWith(file);
         }
     }
 
     /** Long-press: haptic + scale already applied by caller. */
-    private void onItemLongPress(Item item) {
+    private void onItemLongPress(Item item, View view) {
         if (item.entry != null) {
             showEntrySheet(item);
             return;
         }
         if (!selected.isEmpty()) {
-            toggleSelect(item);
+            if (item.file != null && selected.contains(
+                    item.file.getAbsolutePath())) {
+                // Hold a selected item to drag the whole selection
+                // (onto a folder, the other pane, a breadcrumb, or
+                // out to another app).
+                startDrag(view, selectedFiles());
+            } else {
+                toggleSelect(item);
+            }
             return;
         }
         showFileContextSheet(item.file);
@@ -2127,9 +2165,24 @@ public class MainActivity extends Activity {
                     () -> openItem(new Item(file)));
         }
         if (!file.isDirectory()) {
-            ui.sheetRow(sheet, R.drawable.ic_open_with, "Open with", null,
-                    () -> openFileExternal(file));
+            ui.sheetRow(sheet, R.drawable.ic_open_with, "Open with",
+                    "Pakra viewers and installed apps",
+                    () -> showOpenWith(file));
+            ui.sheetRow(sheet, R.drawable.ic_eye, "Open as",
+                    "Text, image, audio, video, PDF, archive, APK, binary",
+                    () -> showOpenAs(file));
         }
+        ui.sheetRow(sheet, R.drawable.ic_move, "Drag",
+                "Selects it - then hold it and drag to a folder, "
+                        + "the other pane, or another app",
+                () -> {
+                    selected.clear();
+                    selected.add(file.getAbsolutePath());
+                    active().adapter.notifyDataSetChanged();
+                    updateBottomBar();
+                    updateSummary();
+                    toast("Hold the selected item and drag");
+                });
         ui.sheetRow(sheet, R.drawable.ic_select, "Select",
                 "Enter multi-select", () -> toggleSelect(new Item(file)));
         ui.sheetRow(sheet, R.drawable.ic_copy, "Copy", null,
@@ -2330,7 +2383,8 @@ public class MainActivity extends Activity {
                 if (f.isFile()) total += f.length();
             }
             TextView count = ui.text(selected.size() + " selected\n"
-                    + FileOps.formatSize(total), 11, ui.text, true);
+                    + FileOps.formatSize(total)
+                    + "\nHold selected to drag", 11, ui.text, true);
             count.setPadding(ui.dp(8), 0, ui.dp(4), 0);
             bottomBar.addView(count);
             HorizontalScrollView scroll = new HorizontalScrollView(this);
@@ -2630,17 +2684,501 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Kept for archive/APK sheets: now the in-app Open With sheet. */
     private void openFileExternal(File file) {
-        try {
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(PakraProvider.uriFor(file),
-                    PakraProvider.mimeFor(file.getName()));
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent,
-                    "Open " + file.getName()));
-        } catch (Exception e) {
-            toast("No app can open this file");
+        showOpenWith(file);
+    }
+
+    // ---- Open With: Pakra viewers, installed apps, associations ----------
+
+    private String associationKey(File file) {
+        String ext = extOf(file);
+        return ext.isEmpty() ? null : "assoc_" + ext;
+    }
+
+    private void saveAssociation(File file, String openerId, boolean always) {
+        String key = associationKey(file);
+        if (key == null || !always) return;
+        prefs.edit().putString(key, openerId).apply();
+        toast("Always open ." + extOf(file) + " this way");
+    }
+
+    /** Returns true when a saved default opener handled the file. */
+    private boolean openWithAssociation(File file) {
+        String key = associationKey(file);
+        if (key == null) return false;
+        String opener = prefs.getString(key, null);
+        if (opener == null) return false;
+        if (launchOpener(file, opener, PakraProvider.mimeFor(
+                file.getName()))) {
+            return true;
         }
+        prefs.edit().remove(key).apply();
+        return false;
+    }
+
+    private boolean launchOpener(File file, String openerId, String mime) {
+        try {
+            switch (openerId) {
+                case "pakra:editor": openEditor(file); return true;
+                case "pakra:hex": openHex(file); return true;
+                case "pakra:image": openImageViewer(file); return true;
+                case "pakra:media": openMedia(file); return true;
+                case "pakra:pdf": openPdf(file); return true;
+                case "pakra:sqlite": openSqlite(file); return true;
+                case "pakra:archive": showArchiveSheet(file); return true;
+                case "pakra:apk": showApkSheet(file); return true;
+                case "pakra:analyzer": openAnalyzer(file); return true;
+                case "pakra:office": openOffice(file); return true;
+                case "pakra:svg": openSvg(file); return true;
+                case "pakra:share":
+                    shareFiles(Collections.singletonList(file));
+                    return true;
+                default:
+                    break;
+            }
+            int slash = openerId.indexOf('/');
+            if (slash <= 0) return false;
+            String pkg = openerId.substring(0, slash);
+            String cls = openerId.substring(slash + 1);
+            Uri uri = PakraProvider.uriFor(file);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setComponent(new ComponentName(pkg, cls));
+            intent.setDataAndType(uri, mime);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            grantUriPermission(pkg, uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void showOpenWith(File file) {
+        showOpenWith(file, false, null);
+    }
+
+    private void showOpenWith(final File file, final boolean always,
+                              final String forcedMime) {
+        final String mime = forcedMime != null ? forcedMime
+                : PakraProvider.mimeFor(file.getName());
+        Ui.Sheet sheet = ui.floatingTools(this, "Open with",
+                file.getName() + "  -  " + mime);
+        String ext = extOf(file);
+        if (!ext.isEmpty()) {
+            ui.sheetRow(sheet, always ? R.drawable.ic_check
+                            : R.drawable.ic_select,
+                    "Always for ." + ext,
+                    always ? "On - the opener you pick becomes default"
+                            : "Off - just once",
+                    () -> showOpenWith(file, !always, forcedMime));
+        }
+        sheet.content.addView(ui.sectionHeader("IN PAKRA"));
+        boolean anyPakra = false;
+        if (isApkFile(file)) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_apk, "APK tools",
+                    "Install is at the top inside", "pakra:apk",
+                    always, mime);
+        }
+        if (ArchiveTools.isArchive(file)) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_archive, "Archive",
+                    "Browse, extract, test", "pakra:archive", always, mime);
+        }
+        if (isBinaryFile(file)) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_hex, "Binary analyzer",
+                    "Headers, imports, strings", "pakra:analyzer",
+                    always, mime);
+        }
+        if (isOfficeFile(file)) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_pdf, "Document reader",
+                    "Office / EPUB viewer", "pakra:office", always, mime);
+        }
+        if (ext.equals("svg")) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_image, "SVG viewer",
+                    null, "pakra:svg", always, mime);
+        }
+        if (Thumbs.isImage(file.getName())) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_image, "Image viewer",
+                    "Pinch and double-tap zoom", "pakra:image",
+                    always, mime);
+        }
+        if (isAudioFile(file) || isVideoFile(file)) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_play, "Media player",
+                    null, "pakra:media", always, mime);
+        }
+        if (ext.equals("pdf")) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_pdf, "PDF viewer",
+                    null, "pakra:pdf", always, mime);
+        }
+        if (ext.equals("db") || ext.equals("sqlite")
+                || ext.equals("sqlite3")) {
+            anyPakra = true;
+            openerRow(sheet, file, R.drawable.ic_storage,
+                    "SQLite viewer", null, "pakra:sqlite", always, mime);
+        }
+        // Always available: never a dead end.
+        openerRow(sheet, file, R.drawable.ic_edit, "Text editor",
+                "Open as text / code", "pakra:editor", always, mime);
+        openerRow(sheet, file, R.drawable.ic_hex, "Hex viewer",
+                "Raw bytes", "pakra:hex", always, mime);
+        openerRow(sheet, file, R.drawable.ic_share, "Share",
+                "Send to another app", "pakra:share", always, mime);
+        ui.sheetRow(sheet, R.drawable.ic_eye, "Open as...",
+                "Force a type: text, image, audio, video, PDF...",
+                () -> showOpenAs(file));
+
+        sheet.content.addView(ui.sectionHeader("INSTALLED APPS"));
+        List<ResolveInfo> apps = queryOpenApps(file, mime);
+        if (apps.isEmpty()) {
+            ui.sheetRow(sheet, R.drawable.ic_apps,
+                    "No installed app matches " + mime,
+                    "Pakra editor, hex and share above still work",
+                    null);
+        }
+        PackageManager pm = getPackageManager();
+        for (ResolveInfo info : apps) {
+            final ResolveInfo app = info;
+            final String pkg = app.activityInfo.packageName;
+            final String cls = app.activityInfo.name;
+            CharSequence labelCs = app.loadLabel(pm);
+            final String label = labelCs == null ? pkg
+                    : labelCs.toString();
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9));
+            row.setBackground(ui.ripple());
+            row.setClickable(true);
+            ImageView icon = new ImageView(this);
+            try {
+                icon.setImageDrawable(app.loadIcon(pm));
+            } catch (Exception ignored) {
+                icon.setImageResource(R.drawable.ic_apps);
+            }
+            icon.setLayoutParams(new LinearLayout.LayoutParams(
+                    ui.dp(36), ui.dp(36)));
+            row.addView(icon);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(ui.dp(14), 0, 0, 0);
+            texts.addView(ui.text(label, 15, ui.text, false));
+            texts.addView(ui.text(pkg, 11, ui.muted, false));
+            row.addView(texts);
+            row.setOnClickListener(v -> {
+                sheet.dismiss();
+                String openerId = pkg + "/" + cls;
+                if (launchOpener(file, openerId, mime)) {
+                    saveAssociation(file, openerId, always);
+                } else {
+                    toast(label + " could not open this file");
+                    showOpenWith(file, always, forcedMime);
+                }
+            });
+            ui.pressable(row);
+            sheet.content.addView(row);
+        }
+        sheet.dialog.show();
+    }
+
+    private void openerRow(Ui.Sheet sheet, final File file, int iconRes,
+                           String label, String subtitle,
+                           final String openerId, final boolean always,
+                           final String mime) {
+        ui.sheetRow(sheet, iconRes, label, subtitle, () -> {
+            if (launchOpener(file, openerId, mime)) {
+                saveAssociation(file, openerId, always);
+            } else {
+                toast("Could not open with " + label);
+                showOpenWith(file, always, null);
+            }
+        });
+    }
+
+    private List<ResolveInfo> queryOpenApps(File file, String mime) {
+        PackageManager pm = getPackageManager();
+        List<ResolveInfo> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String[] types = mime.equals("*/*")
+                ? new String[]{"*/*"} : new String[]{mime, "*/*"};
+        for (String type : types) {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(PakraProvider.uriFor(file), type);
+            intent.addCategory(Intent.CATEGORY_DEFAULT);
+            List<ResolveInfo> found;
+            try {
+                found = pm.queryIntentActivities(intent,
+                        PackageManager.MATCH_ALL);
+            } catch (Exception e) {
+                found = Collections.emptyList();
+            }
+            for (ResolveInfo info : found) {
+                if (info.activityInfo == null) continue;
+                String key = info.activityInfo.packageName + "/"
+                        + info.activityInfo.name;
+                if (info.activityInfo.packageName.equals(
+                        getPackageName())) continue;
+                if (seen.add(key) && result.size() < 80) {
+                    result.add(info);
+                }
+            }
+            if (!result.isEmpty()) break;
+        }
+        Collections.sort(result, (a, b) -> String.valueOf(
+                a.loadLabel(pm)).compareToIgnoreCase(
+                String.valueOf(b.loadLabel(pm))));
+        return result;
+    }
+
+    /** Force a viewer / MIME type regardless of extension. */
+    private void showOpenAs(final File file) {
+        Ui.Sheet sheet = ui.floatingTools(this, "Open as",
+                file.getName());
+        ui.sheetRow(sheet, R.drawable.ic_edit, "Text",
+                "Pakra editor", () -> openEditor(file));
+        ui.sheetRow(sheet, R.drawable.ic_image, "Image",
+                "Pakra image viewer", () -> openImageViewer(file));
+        ui.sheetRow(sheet, R.drawable.ic_audio, "Audio",
+                "Pakra media player", () -> openMedia(file));
+        ui.sheetRow(sheet, R.drawable.ic_video, "Video",
+                "Pakra media player", () -> openMedia(file));
+        ui.sheetRow(sheet, R.drawable.ic_pdf, "PDF",
+                "Pakra PDF viewer", () -> openPdf(file));
+        ui.sheetRow(sheet, R.drawable.ic_archive, "Archive",
+                "Browse / extract sheet", () -> showArchiveSheet(file));
+        ui.sheetRow(sheet, R.drawable.ic_apk, "APK",
+                "APK tools, Install on top", () -> showApkSheet(file));
+        ui.sheetRow(sheet, R.drawable.ic_hex, "Binary",
+                "Analyzer: headers, imports, strings",
+                () -> openAnalyzer(file));
+        ui.sheetRow(sheet, R.drawable.ic_apps, "Other app",
+                "All installed apps, any type",
+                () -> showOpenWith(file, false, "*/*"));
+        ui.sheetRow(sheet, R.drawable.ic_hex, "Hex",
+                "Raw bytes", () -> openHex(file));
+        sheet.dialog.show();
+    }
+
+    // ---- drag and drop -----------------------------------------------------
+
+    private void startDrag(View anchor, List<File> files) {
+        if (files == null || files.isEmpty()) return;
+        List<File> sources = new ArrayList<>(files);
+        ClipData clip = null;
+        Set<String> mimes = new LinkedHashSet<>();
+        for (File f : sources) {
+            if (f.isFile()) mimes.add(PakraProvider.mimeFor(f.getName()));
+            ClipData.Item item = new ClipData.Item(PakraProvider.uriFor(f));
+            if (clip == null) {
+                clip = new ClipData("Pakra files",
+                        mimes.isEmpty() ? new String[]{"text/uri-list"}
+                                : mimes.toArray(new String[0]), item);
+            } else {
+                clip.addItem(item);
+            }
+        }
+        if (clip == null) return;
+        TextView shadow = ui.text(sources.size() == 1
+                        ? sources.get(0).getName()
+                        : sources.size() + " items",
+                14, Color.WHITE, true);
+        shadow.setSingleLine(true);
+        shadow.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        shadow.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(ui.accent);
+        bg.setCornerRadius(ui.dp(14));
+        shadow.setBackground(bg);
+        int spec = View.MeasureSpec.makeMeasureSpec(ui.dp(260),
+                View.MeasureSpec.AT_MOST);
+        shadow.measure(spec, spec);
+        shadow.layout(0, 0, shadow.getMeasuredWidth(),
+                shadow.getMeasuredHeight());
+        View host = anchor != null && anchor.isAttachedToWindow()
+                ? anchor : rootView;
+        if (host == null) return;
+        boolean started = host.startDragAndDrop(clip,
+                new View.DragShadowBuilder(shadow), sources,
+                View.DRAG_FLAG_GLOBAL | View.DRAG_FLAG_GLOBAL_URI_READ);
+        if (!started) toast("Drag could not start here");
+    }
+
+    private View.OnDragListener dropListener(
+            final java.util.function.Supplier<File> destSupplier,
+            final View highlight) {
+        return new View.OnDragListener() {
+            private android.graphics.drawable.Drawable originalBg;
+            private boolean savedBg;
+
+            @Override
+            public boolean onDrag(View v, DragEvent event) {
+                switch (event.getAction()) {
+                    case DragEvent.ACTION_DRAG_STARTED: {
+                        ClipDescription desc = event.getClipDescription();
+                        if (desc == null) return false;
+                        return desc.hasMimeType(ClipDescription
+                                        .MIMETYPE_TEXT_URILIST)
+                                || desc.hasMimeType("*/*")
+                                || event.getLocalState() != null
+                                || desc.getMimeTypeCount() > 0;
+                    }
+                    case DragEvent.ACTION_DRAG_ENTERED:
+                        if (!savedBg) {
+                            originalBg = highlight.getBackground();
+                            savedBg = true;
+                        }
+                        GradientDrawable hl = new GradientDrawable();
+                        hl.setColor((ui.accent & 0x00FFFFFF) | 0x33000000);
+                        hl.setStroke(ui.dp(2), ui.accent);
+                        hl.setCornerRadius(ui.dp(10));
+                        highlight.setBackground(hl);
+                        return true;
+                    case DragEvent.ACTION_DRAG_LOCATION: {
+                        // Auto-scroll the file list near its edges.
+                        View parent = v.getParent() instanceof View
+                                ? (View) v.getParent() : null;
+                        if (parent instanceof ListView) {
+                            ListView list = (ListView) parent;
+                            int[] loc = new int[2];
+                            list.getLocationOnScreen(loc);
+                            float y = event.getY() + v.getTop();
+                            if (y < ui.dp(64)) {
+                                list.smoothScrollBy(-ui.dp(48), 120);
+                            } else if (y > list.getHeight() - ui.dp(64)) {
+                                list.smoothScrollBy(ui.dp(48), 120);
+                            }
+                        }
+                        return true;
+                    }
+                    case DragEvent.ACTION_DRAG_EXITED:
+                    case DragEvent.ACTION_DRAG_ENDED:
+                        if (savedBg) {
+                            highlight.setBackground(originalBg);
+                            savedBg = false;
+                        }
+                        return true;
+                    case DragEvent.ACTION_DROP: {
+                        if (savedBg) {
+                            highlight.setBackground(originalBg);
+                            savedBg = false;
+                        }
+                        File dest = destSupplier.get();
+                        if (dest == null || !dest.isDirectory()) {
+                            toast("Drop target is not a folder");
+                            return false;
+                        }
+                        Object local = event.getLocalState();
+                        if (local instanceof List) {
+                            @SuppressWarnings("unchecked")
+                            List<File> sources = (List<File>) local;
+                            showDropChoice(new ArrayList<>(sources), dest);
+                            return true;
+                        }
+                        return importDroppedUris(event, dest);
+                    }
+                    default:
+                        return false;
+                }
+            }
+        };
+    }
+
+    private void showDropChoice(List<File> sources, final File dest) {
+        List<File> valid = new ArrayList<>();
+        for (File source : sources) {
+            String src = source.getAbsolutePath();
+            String dst = dest.getAbsolutePath();
+            if (src.equals(dst)
+                    || dst.startsWith(src + File.separator)) {
+                continue;
+            }
+            valid.add(source);
+        }
+        if (valid.isEmpty()) {
+            toast("Cannot drop a folder into itself");
+            return;
+        }
+        final List<File> items = valid;
+        Ui.Sheet sheet = ui.floatingTools(this,
+                "Drop " + items.size() + " item(s)",
+                "Into " + displayPath(dest)
+                        + " - existing names are kept, renamed");
+        ui.sheetRow(sheet, R.drawable.ic_move, "Move here", null,
+                () -> copyMoveTo(items, dest, true));
+        ui.sheetRow(sheet, R.drawable.ic_copy, "Copy here", null,
+                () -> copyMoveTo(items, dest, false));
+        ui.sheetRow(sheet, R.drawable.ic_close, "Cancel", null,
+                () -> { });
+        sheet.dialog.show();
+    }
+
+    /** Incoming drag from another app: copy URIs into dest. */
+    private boolean importDroppedUris(DragEvent event, final File dest) {
+        ClipData clip = event.getClipData();
+        if (clip == null || clip.getItemCount() == 0) return false;
+        final List<Uri> uris = new ArrayList<>();
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            Uri uri = clip.getItemAt(i).getUri();
+            if (uri != null) uris.add(uri);
+        }
+        if (uris.isEmpty()) return false;
+        final DragAndDropPermissions permission =
+                requestDragAndDropPermissions(event);
+        runWithProgress("Importing dropped files...", () -> {
+            int count = 0;
+            try {
+                for (Uri uri : uris) {
+                    String name = droppedName(uri);
+                    File out = ZipTools.uniqueFile(new File(dest, name));
+                    try (InputStream in = getContentResolver()
+                            .openInputStream(uri);
+                         OutputStream os = new BufferedOutputStream(
+                                 new FileOutputStream(out))) {
+                        if (in == null) {
+                            throw new IOException("Cannot read " + name);
+                        }
+                        byte[] buffer = new byte[64 * 1024];
+                        int read;
+                        while ((read = in.read(buffer)) > 0) {
+                            os.write(buffer, 0, read);
+                        }
+                    }
+                    count++;
+                }
+            } finally {
+                if (permission != null) permission.release();
+            }
+            return "Imported " + count + " file(s) to " + dest.getName();
+        });
+        return true;
+    }
+
+    private String droppedName(Uri uri) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(
+                        OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) name = cursor.getString(idx);
+            }
+        } catch (Exception ignored) {
+        }
+        if (name == null || name.isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        if (name == null || name.isEmpty()) name = "dropped-file";
+        name = name.replace('/', '_').replace('\\', '_');
+        return name;
     }
 
     private void copyToClipboard(String value) {
@@ -5614,7 +6152,7 @@ public class MainActivity extends Activity {
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.5.2");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.0");
         String theme = prefs.getString("theme", "system");
 
         content.addView(ui.sectionHeader("GENERAL"));
@@ -5675,6 +6213,24 @@ public class MainActivity extends Activity {
                                 toast("Folder not found");
                             }
                         })));
+
+        int associationCount = 0;
+        for (String key : prefs.getAll().keySet()) {
+            if (key.startsWith("assoc_")) associationCount++;
+        }
+        final int savedAssociations = associationCount;
+        content.addView(ui.flatRow(R.drawable.ic_open_with,
+                "Reset file associations",
+                savedAssociations + " default opener(s) saved",
+                null, ui.accent, () -> {
+                    SharedPreferences.Editor editor = prefs.edit();
+                    for (String key : prefs.getAll().keySet()) {
+                        if (key.startsWith("assoc_")) editor.remove(key);
+                    }
+                    editor.apply();
+                    toast("File associations reset");
+                    showSettingsScreen();
+                }));
 
         content.addView(ui.sectionHeader("INTERFACE"));
         content.addView(ui.flatRow(R.drawable.ic_thumbnail, "Thumbnails",
@@ -6016,7 +6572,7 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.5.2 - powered by J4K iTeach", null, ui.accent,
+                "V0.6.0 - powered by J4K iTeach", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();
@@ -7106,7 +7662,7 @@ public class MainActivity extends Activity {
 
     private void showUpdaterScreen() {
         LinearLayout content = overlayScreen("Updates",
-                "Pakra V0.5.2 installed");
+                "Pakra V0.6.0 installed");
         TextView note = overlayNote(content,
                 "Checking GitHub for the latest release...");
         ui.pulse(note);
@@ -7115,7 +7671,7 @@ public class MainActivity extends Activity {
                 Updater.UpdateInfo info = Updater.checkLatest();
                 uiHandler.post(() -> {
                     content.removeView(note);
-                    boolean newer = info.isNewerThan("0.5.2");
+                    boolean newer = info.isNewerThan("0.6.0");
                     overlayNote(content, (newer
                             ? "Update available: " : "Latest release: ")
                             + info.name

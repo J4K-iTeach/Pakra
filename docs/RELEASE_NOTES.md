@@ -1,3 +1,25 @@
+# Pakra V0.6.0
+
+- **Open With fixed**: tapping any file works. Comprehensive MIME
+  types (640+ extensions, never a wildcard for known files), an
+  in-app floating Open With sheet with Pakra viewers first
+  (editor, hex, image, media, PDF, SQLite, archive, APK tools,
+  binary analyzer, office) and installed apps with real icons,
+  launched directly with read permission. Unknown files open the
+  sheet instead of a dead-end toast; editor, hex and share are
+  always offered.
+- **Open as**: force text, image, audio, video, PDF, archive,
+  APK, binary, hex, or any installed app regardless of extension.
+- **Default openers**: "Always for .ext" in the Open With sheet
+  remembers your choice per extension; reset anytime in
+  Settings > Reset file associations.
+- **Drag and drop**: hold a selected item (or Drag in the hold
+  menu) to drag files onto folder rows, the other pane,
+  breadcrumb segments or empty area, with highlight, auto-scroll
+  and a Move / Copy / Cancel choice. Drag out to other apps, and
+  drop files from other apps into the current folder to import
+  them. Folders cannot be dropped into themselves.
+
 # Pakra V0.5.2
 
 - Breadcrumb shows Internal Storage, never /storage/emulated/0.
@@ -6,7 +28,7 @@
   clamped to image bounds, snap back to fit, no jump when a
   finger lifts, swipe next/previous only at fit zoom.
 
-# Pakra V0.5.2
+# Pakra V0.5.1
 
 - Add storage / hold tools panel now truly floats: wraps content,
   gap on all sides, no fixed-height container.
