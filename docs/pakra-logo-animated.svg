@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+<rect width="240" height="240" rx="48" fill="#8f1118"/>
+<g>
+<animateTransform attributeName="transform" type="translate" values="0 0;0 -10;0 0" dur="2.4s" repeatCount="indefinite"/>
+<animateTransform attributeName="transform" type="scale" values="1;1.04;1" dur="2.4s" repeatCount="indefinite" additive="sum"/>
+<polygon points="120,42 182,78 120,114 58,78" fill="#f3e5cf"/>
+<polygon points="58,78 120,114 120,198 58,162" fill="#e8d3ae"/>
+<polygon points="182,78 120,114 120,198 182,162" fill="#d9bd8d"/>
+<line x1="120" y1="42" x2="120" y2="198" stroke="#8f1118" stroke-width="7" stroke-dasharray="10 7">
+<animate attributeName="stroke-dashoffset" values="34;0" dur="1.2s" repeatCount="indefinite"/>
+</line>
+<circle cx="120" cy="126" r="11" fill="#8f1118"/>
+<rect x="115" y="132" width="10" height="24" rx="5" fill="#8f1118"/>
+</g>
+</svg>
