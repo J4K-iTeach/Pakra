@@ -8,7 +8,7 @@
 
 **Hold any file. Every tool is there. No three-dots button anywhere.**
 
-[![Version](https://img.shields.io/badge/version-0.6.0-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Version](https://img.shields.io/badge/version-0.6.1-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/J4K-iTeach/Pakra?label=release&style=for-the-badge&color=7C2D12)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
@@ -21,7 +21,7 @@
 
 <br>
 
-[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.6.0%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.6.1%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 
 **[⬇ Download the latest Pakra APK](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)** · Android 8.0+ · Universal APK for all architectures · Installs over previous versions (same permanent signing)
 
@@ -70,7 +70,7 @@ folder tools.
 | <img src="https://cdn.simpleicons.org/files/EF4444" width="20" alt="Files"> | **Rich file list** | Tappable breadcrumb, folder/file/size summary, animated storage bar, real thumbnails, APK icons, folder counts, detailed/compact/grid views and sorting |
 | <img src="https://cdn.simpleicons.org/tmux/1BB91F" width="20" alt="Dual pane"> | **Dual pane & multi-select** | Two-pane browsing with copy/move between panes, multi-select action bar, background file operations everywhere |
 | <img src="https://cdn.simpleicons.org/materialdesignicons/EF4444" width="20" alt="Open With"> | **Open With & Open as** | Every file opens: 640+ MIME types, floating Open With sheet with Pakra viewers first plus installed apps (real icons, direct launch), Open as text/image/audio/video/PDF/archive/APK/binary, and remembered default openers per extension (reset in Settings) |
-| <img src="https://cdn.simpleicons.org/materialdesignicons/2196F3" width="20" alt="Drag and drop"> | **Drag and drop** | Hold selected files to drag onto folders, the other pane or breadcrumb (highlight, auto-scroll, Move/Copy choice), drag out to other apps, and drop files from other apps to import them |
+| <img src="https://cdn.simpleicons.org/materialdesignicons/2196F3" width="20" alt="Drag and drop"> | **Drag and drop** | Hold a file or folder icon to drag it (whole selection if selected) onto folders, the other pane or breadcrumb (highlight, auto-scroll, Move/Copy choice), drag out to other apps, and drop files from other apps to import them. Holding row text opens tools, never drags |
 | <img src="https://cdn.simpleicons.org/joplin/1073C3" width="20" alt="Trash and bookmarks"> | **Trash, bookmarks, history** | Trash with restore and auto-clean, bookmarks, browsing history and recent files |
 | <img src="https://cdn.simpleicons.org/elasticsearch/005571" width="20" alt="Grep search"> | **Grep content search** | Search inside file contents, plus name search with type awareness and saved search history |
 | <img src="https://cdn.simpleicons.org/android/3DDC84" width="20" alt="Android internal storage"> | **Internal storage** | Full internal storage browsing with all-files access |

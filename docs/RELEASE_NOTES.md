@@ -1,3 +1,8 @@
+# Pakra V0.6.1
+
+- Drag starts only by holding the file/folder icon; holding row text opens tools. Removed hold-selected drag, Drag menu row and hint.
+- Folder glitch fixes: stale folder loads dropped, double-open guard, entrance animation only first screenful after load, drag highlight always restored, drop target from current bound row, thumbnails cleared before async load.
+
 # Pakra V0.6.0
 
 - **Open With fixed**: tapping any file works. Comprehensive MIME

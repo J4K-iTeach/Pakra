@@ -76,6 +76,9 @@ public final class Thumbs {
         String key = file.getAbsolutePath() + "@" + sizePx + ":"
                 + file.lastModified();
         target.setTag(key);
+        target.animate().cancel();
+        target.setAlpha(1f);
+        target.setImageDrawable(null);
         Bitmap cached = CACHE.get(key);
         if (cached != null) {
             target.setImageBitmap(cached);
