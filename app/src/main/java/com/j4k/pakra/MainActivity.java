@@ -269,6 +269,13 @@ public class MainActivity extends Activity {
         if (startFolder != null
                 && new File(startFolder).isDirectory()) {
             internal = new File(startFolder);
+        } else {
+            // Never force the user back home: reopen the last
+            // folder, even after a crash or process restart.
+            String lastDir = prefs.getString("lastDir", null);
+            if (lastDir != null && new File(lastDir).isDirectory()) {
+                internal = new File(lastDir);
+            }
         }
         paneA = new Pane(internal);
         String second = prefs.getString("paneBDir", null);
@@ -1033,7 +1040,18 @@ public class MainActivity extends Activity {
                     new FrameLayout.LayoutParams(ui.dp(iconSize),
                             ui.dp(iconSize));
             iconParams.gravity = Gravity.CENTER;
-            holder.iconHolder.addView(iconView(item, iconSize), 0,
+            View icon;
+            try {
+                icon = iconView(item, iconSize);
+            } catch (Exception e) {
+                // One bad icon must never crash the whole list
+                // back to home (e.g. a .md in the folder).
+                String ext = LanguageIcons.extension(item.name);
+                icon = badgeView(ext.isEmpty() ? "FILE"
+                        : ext.toUpperCase(Locale.ROOT),
+                        0xFF455A64, iconSize);
+            }
+            holder.iconHolder.addView(icon, 0,
                     iconParams);
             holder.check.setVisibility(
                     isSelected ? View.VISIBLE : View.GONE);
@@ -1519,6 +1537,8 @@ public class MainActivity extends Activity {
         Pane pane = active();
         if (dir.exists() && dir.isDirectory()) {
             pane.dir = dir;
+            prefs.edit().putString("lastDir", dir.getAbsolutePath())
+                    .apply();
             if (pane == paneB) {
                 prefs.edit().putString("paneBDir", dir.getAbsolutePath())
                         .apply();
@@ -1677,7 +1697,7 @@ public class MainActivity extends Activity {
         items.add(new DrawerItem(R.drawable.ic_settings, "Settings", "",
                 this::showSettingsScreen));
         items.add(new DrawerItem(R.drawable.ic_info, "About",
-                "Pakra V0.6.3", this::showAboutScreen));
+                "Pakra V0.6.4", this::showAboutScreen));
         items.add(new DrawerItem(R.drawable.ic_refresh, "Check updates",
                 "", this::showUpdaterScreen));
         items.add(new DrawerItem(R.drawable.ic_close, "Exit", "",
@@ -1707,7 +1727,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.3",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.4",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1933,7 +1953,7 @@ public class MainActivity extends Activity {
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.3",
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.4",
                 this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
@@ -2067,7 +2087,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAboutScreen() {
-        LinearLayout content = overlayScreen("About Pakra", "V0.6.3");
+        LinearLayout content = overlayScreen("About Pakra", "V0.6.4");
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
@@ -2243,6 +2263,8 @@ public class MainActivity extends Activity {
             searchMode = false;
             FileOps.pushHistory(this, file.getAbsolutePath());
             active().dir = file;
+            prefs.edit().putString("lastDir", file.getAbsolutePath())
+                    .apply();
             if (active() == paneB) {
                 prefs.edit().putString("paneBDir", file.getAbsolutePath())
                         .apply();
@@ -2252,6 +2274,19 @@ public class MainActivity extends Activity {
             return;
         }
         FileOps.pushRecent(this, file.getAbsolutePath());
+        try {
+            openFileDispatch(file);
+        } catch (Exception e) {
+            toast("Could not open " + file.getName()
+                    + " - choose another app");
+            try {
+                showOpenWith(file);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void openFileDispatch(File file) {
         if (openWithAssociation(file)) return;
         String kind = ArchiveTools.archiveKind(file);
         String ext = extOf(file);
@@ -6312,7 +6347,7 @@ public class MainActivity extends Activity {
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.3");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.4");
         String theme = prefs.getString("theme", "system");
 
         content.addView(ui.sectionHeader("GENERAL"));
@@ -6732,7 +6767,7 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.6.3 - powered by J4K iTeach", null, ui.accent,
+                "V0.6.4 - powered by J4K iTeach", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();
@@ -7822,7 +7857,7 @@ public class MainActivity extends Activity {
 
     private void showUpdaterScreen() {
         LinearLayout content = overlayScreen("Updates",
-                "Pakra V0.6.3 installed");
+                "Pakra V0.6.4 installed");
         TextView note = overlayNote(content,
                 "Checking GitHub for the latest release...");
         ui.pulse(note);
@@ -7831,7 +7866,7 @@ public class MainActivity extends Activity {
                 Updater.UpdateInfo info = Updater.checkLatest();
                 uiHandler.post(() -> {
                     content.removeView(note);
-                    boolean newer = info.isNewerThan("0.6.3");
+                    boolean newer = info.isNewerThan("0.6.4");
                     overlayNote(content, (newer
                             ? "Update available: " : "Latest release: ")
                             + info.name
@@ -8519,6 +8554,8 @@ public class MainActivity extends Activity {
         if (parent != null && !currentDir().getAbsolutePath()
                 .equals(internal.getAbsolutePath())) {
             active().dir = parent;
+            prefs.edit().putString("lastDir", parent.getAbsolutePath())
+                    .apply();
             loadPane(active());
             updateHeader();
             return;

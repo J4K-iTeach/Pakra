@@ -8,7 +8,7 @@
 
 **Hold any file. Every tool is there. No three-dots button anywhere.**
 
-[![Version](https://img.shields.io/badge/version-0.6.3-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Version](https://img.shields.io/badge/version-0.6.4-DC2626?style=for-the-badge)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/J4K-iTeach/Pakra?label=release&style=for-the-badge&color=7C2D12)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
@@ -21,7 +21,7 @@
 
 <br>
 
-[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.6.3%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
+[![Download Pakra APK](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20PAKRA%20V0.6.4%20APK-DC2626?style=for-the-badge&logo=android&logoColor=white)](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)
 
 **[⬇ Download the latest Pakra APK](https://github.com/J4K-iTeach/Pakra/releases/tag/pakra-latest)** · Android 8.0+ · Universal APK for all architectures · Installs over previous versions (same permanent signing)
 

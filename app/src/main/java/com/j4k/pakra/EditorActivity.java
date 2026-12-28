@@ -319,6 +319,14 @@ public class EditorActivity extends Activity {
 
     private void applyHighlight() {
         if (!highlight) return;
+        try {
+            applyHighlightInner();
+        } catch (Exception ignored) {
+            // Highlighting must never crash the editor back home.
+        }
+    }
+
+    private void applyHighlightInner() {
         Editable text = editor.getText();
         if (text.length() > 400_000) return; // keep huge files smooth
         ForegroundColorSpan[] spans =

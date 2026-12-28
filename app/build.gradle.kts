@@ -10,8 +10,8 @@ android {
         applicationId = "com.j4k.pakra"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.6.3"
+        versionCode = 12
+        versionName = "0.6.4"
     }
 
     // Permanent signing only. CI provides the keystore through GitHub
