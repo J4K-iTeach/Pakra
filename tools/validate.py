@@ -64,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 13", 'versionName = "0.6.5"',
+               "versionCode = 14", 'versionName = "0.6.6"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -399,7 +399,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.6.5" in readme, "README version matches build")
+check("0.6.6" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
@@ -442,7 +442,7 @@ for fname, needles in (
             check(needle in body, f"{fname} contains {needle}")
 
 main_java_v4 = read(os.path.join(java_dir, "MainActivity.java"))
-for needle in ("Mod Studio", "iconForFile", "V0.6.5"):
+for needle in ("Mod Studio", "iconForFile", "V0.6.6"):
     check(needle in main_java_v4, f"V0.5 drawer/icon: {needle}")
 # V0.5 minimal drawer: no folders/search/pins, essentials only.
 for gone in ("drawerFolder_", "drawerPinned", "Search drawer",
@@ -637,3 +637,12 @@ check(".PakraApp" in read("app/src/main/AndroidManifest.xml"),
 main_java_v65 = read("app/src/main/java/com/j4k/pakra/MainActivity.java")
 for needle in ("showCrashReport", "Copy report", '"Crash report"'):
     check(needle in main_java_v65, f"V0.6.5 crash UI: {needle}")
+
+# V0.6.6 editor typing performance.
+editor_v66 = read("app/src/main/java/com/j4k/pakra/EditorActivity.java")
+for needle in ("cachedLines", "P_KEYWORDS", "scheduleStatus",
+               "window around the cursor",
+               "TYPE_TEXT_FLAG_NO_SUGGESTIONS"):
+    check(needle in editor_v66, f"V0.6.6 editor perf: {needle}")
+check('split("\\n", -1)' not in editor_v66,
+      "V0.6.6 editor no whole-file split")

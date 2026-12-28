@@ -66,6 +66,8 @@ public class EditorActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Runnable highlightTask;
+    private Runnable statusTask;
+    private int cachedLines = -1;
 
     private static final String KEYWORDS =
             "abstract|as|async|await|bool|boolean|break|case|catch|char|class|"
@@ -80,6 +82,18 @@ public class EditorActivity extends Activity {
             + "where|while|with|yield|echo|print|printf|require|module|"
             + "end|then|fi|done|local|function|select|insert|update|delete|"
             + "create|table|where|join|group|order|limit";
+
+    private static final Pattern P_KEYWORDS =
+            Pattern.compile("\\b(?:" + KEYWORDS + ")\\b");
+    private static final Pattern P_TYPES =
+            Pattern.compile("\\b[A-Z][A-Za-z0-9_]*\\b");
+    private static final Pattern P_NUMBERS =
+            Pattern.compile("\\b\\d[\\d_]*(\\.\\d+)?([eE][+-]?\\d+)?\\b");
+    private static final Pattern P_STRINGS = Pattern.compile(
+            "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'"
+                    + "|`([^`\\\\]|\\\\.)*`");
+    private static final Pattern P_COMMENTS =
+            Pattern.compile("//.*|#.*|/\\*[\\s\\S]*?\\*/|<!--.*?-->");
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -195,6 +209,9 @@ public class EditorActivity extends Activity {
         editor.setGravity(Gravity.TOP | Gravity.START);
         editor.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
         editor.setSingleLine(false);
+        editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         editor.setHorizontallyScrolling(!wrap);
         editor.addTextChangedListener(new TextWatcher() {
             @Override
@@ -209,9 +226,16 @@ public class EditorActivity extends Activity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                // Per keystroke work stays tiny: no whole-file
+                // toString/split, no line-number rebuild unless
+                // the line count actually changed.
                 if (!applyingHistory) {
-                    dirty = true;
-                    updateStatus();
+                    if (!dirty) {
+                        dirty = true;
+                        titleText.setText((file == null ? "Editor"
+                                : file.getName()) + " *");
+                    }
+                    scheduleStatus();
                     scheduleSnapshot();
                 }
                 updateLineNumbers();
@@ -278,6 +302,7 @@ public class EditorActivity extends Activity {
                 editor.setText(finalContent);
                 editor.setSelection(0);
                 applyingHistory = false;
+                cachedLines = -1;
                 lastSnapshot = finalContent;
                 dirty = false;
                 updateLineNumbers();
@@ -287,11 +312,26 @@ public class EditorActivity extends Activity {
         });
     }
 
+    private int countLines() {
+        Editable text = editor.getText();
+        int lines = 1;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\n') lines++;
+        }
+        return lines;
+    }
+
+    private void scheduleStatus() {
+        if (statusTask != null) handler.removeCallbacks(statusTask);
+        statusTask = this::updateStatus;
+        handler.postDelayed(statusTask, 300);
+    }
+
     private void updateStatus() {
         LanguageIcons.Badge badge = file == null ? null
                 : LanguageIcons.forFile(file.getName());
         String language = badge != null ? badge.language : "Text";
-        int lines = editor.getText().toString().split("\n", -1).length;
+        int lines = cachedLines > 0 ? cachedLines : countLines();
         statusText.setText(language + "  -  " + lines + " lines"
                 + (dirty ? "  -  unsaved" : "  -  saved"));
         titleText.setText((file == null ? "Editor" : file.getName())
@@ -299,14 +339,16 @@ public class EditorActivity extends Activity {
     }
 
     private void updateLineNumbers() {
-        int lines = editor.getText().toString().split("\n", -1).length;
-        StringBuilder sb = new StringBuilder();
+        int lines = countLines();
+        if (lines == cachedLines) return;
+        cachedLines = lines;
+        if (!showLineNumbers) return;
+        StringBuilder sb = new StringBuilder(lines * 4);
         for (int i = 1; i <= lines; i++) {
             sb.append(i);
             if (i < lines) sb.append('\n');
         }
         lineNumbers.setText(sb.toString());
-        lineNumbers.setTextSize(fontSize);
     }
 
     // ---- syntax highlighting --------------------------------------------------
@@ -314,7 +356,7 @@ public class EditorActivity extends Activity {
     private void scheduleHighlight() {
         if (highlightTask != null) handler.removeCallbacks(highlightTask);
         highlightTask = this::applyHighlight;
-        handler.postDelayed(highlightTask, 220);
+        handler.postDelayed(highlightTask, 350);
     }
 
     private void applyHighlight() {
@@ -329,39 +371,36 @@ public class EditorActivity extends Activity {
     private void applyHighlightInner() {
         Editable text = editor.getText();
         if (text.length() > 400_000) return; // keep huge files smooth
+        // Highlight only a window around the cursor, never the
+        // whole file: typing stays smooth on any size.
+        int cursor = Math.max(0, editor.getSelectionStart());
+        int from = Math.max(0, cursor - 12_000);
+        while (from > 0 && text.charAt(from - 1) != '\n') from--;
+        int to = Math.min(text.length(), cursor + 12_000);
+        while (to < text.length() && text.charAt(to) != '\n') to++;
         ForegroundColorSpan[] spans =
-                text.getSpans(0, text.length(), ForegroundColorSpan.class);
+                text.getSpans(from, to, ForegroundColorSpan.class);
         for (ForegroundColorSpan span : spans) text.removeSpan(span);
-        String source = text.toString();
+        String source = text.subSequence(from, to).toString();
         int keywordColor = ui.dark ? 0xFFFF7B72 : 0xFFB31217;
         int stringColor = ui.dark ? 0xFFA5D6A7 : 0xFF2E7D32;
         int commentColor = ui.muted;
         int numberColor = ui.dark ? 0xFFFFCC80 : 0xFFE65100;
         int typeColor = ui.dark ? 0xFF82B1FF : 0xFF1565C0;
-        highlightPattern(text, source,
-                Pattern.compile("\\b(?:" + KEYWORDS + ")\\b"),
-                keywordColor);
-        highlightPattern(text, source,
-                Pattern.compile("\\b[A-Z][A-Za-z0-9_]*\\b"), typeColor);
-        highlightPattern(text, source,
-                Pattern.compile("\\b\\d[\\d_]*(\\.\\d+)?([eE][+-]?\\d+)?\\b"),
-                numberColor);
-        highlightPattern(text, source,
-                Pattern.compile("\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'"
-                        + "|`([^`\\\\]|\\\\.)*`"),
-                stringColor);
-        highlightPattern(text, source,
-                Pattern.compile("//.*|#.*|/\\*[\\s\\S]*?\\*/|<!--.*?-->"),
-                commentColor);
+        highlightPattern(text, source, from, P_KEYWORDS, keywordColor);
+        highlightPattern(text, source, from, P_TYPES, typeColor);
+        highlightPattern(text, source, from, P_NUMBERS, numberColor);
+        highlightPattern(text, source, from, P_STRINGS, stringColor);
+        highlightPattern(text, source, from, P_COMMENTS, commentColor);
     }
 
     private void highlightPattern(Editable text, String source,
-                                  Pattern pattern, int color) {
+                                  int offset, Pattern pattern, int color) {
         Matcher matcher = pattern.matcher(source);
         int guard = 0;
-        while (matcher.find() && guard++ < 6000) {
+        while (matcher.find() && guard++ < 1200) {
             text.setSpan(new ForegroundColorSpan(color),
-                    matcher.start(), matcher.end(),
+                    offset + matcher.start(), offset + matcher.end(),
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
@@ -370,14 +409,14 @@ public class EditorActivity extends Activity {
 
     private void scheduleSnapshot() {
         handler.removeCallbacks(snapshotTask);
-        handler.postDelayed(snapshotTask, 700);
+        handler.postDelayed(snapshotTask, 1500);
     }
 
     private final Runnable snapshotTask = () -> {
         String current = editor.getText().toString();
         if (!current.equals(lastSnapshot)) {
             undoStack.push(lastSnapshot);
-            while (undoStack.size() > 60) undoStack.removeLast();
+            while (undoStack.size() > 30) undoStack.removeLast();
             redoStack.clear();
             lastSnapshot = current;
         }
@@ -470,9 +509,13 @@ public class EditorActivity extends Activity {
     }
 
     private void scrollToCursor() {
-        int line = editor.getText().toString()
-                .substring(0, Math.max(0, editor.getSelectionStart()))
-                .split("\n", -1).length - 1;
+        Editable text = editor.getText();
+        int upto = Math.min(text.length(),
+                Math.max(0, editor.getSelectionStart()));
+        int line = 0;
+        for (int i = 0; i < upto; i++) {
+            if (text.charAt(i) == '\n') line++;
+        }
         editorScroll.post(() -> editorScroll.smoothScrollTo(0,
                 Math.max(0, line * ui.dp(fontSize + 6) - ui.dp(80))));
     }
