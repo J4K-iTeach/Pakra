@@ -352,7 +352,7 @@ Gson, jcifs-ng, Rhino, ZXing and the Shizuku API; see
 
 <div align="center">
 
-<img src="docs/pakra-logo-animated.svg" width="96" alt="Pakra animated logo">
+<img src="docs/pakra-logo-animated.svg" width="140" alt="Pakra animated logo">
 
 **Pakra** — hold any file, every tool is there.
 

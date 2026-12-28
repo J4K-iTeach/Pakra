@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/J4K-iTeach/Pakra/main/docs/pakra-logo-animated.svg" width="120" alt="Pakra logo">
+  <img src="https://raw.githubusercontent.com/J4K-iTeach/Pakra/main/docs/pakra-logo.png" width="160" alt="Pakra logo">
 </p>
 
 <h1 align="center">📦 Pakra V0.6.1</h1>
