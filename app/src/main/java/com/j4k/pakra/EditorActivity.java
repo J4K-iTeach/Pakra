@@ -516,8 +516,9 @@ public class EditorActivity extends Activity {
         for (int i = 0; i < upto; i++) {
             if (text.charAt(i) == '\n') line++;
         }
-        editorScroll.post(() -> editorScroll.smoothScrollTo(0,
-                Math.max(0, line * ui.dp(fontSize + 6) - ui.dp(80))));
+        final int scrollY = Math.max(0,
+                line * ui.dp(fontSize + 6) - ui.dp(80));
+        editorScroll.post(() -> editorScroll.smoothScrollTo(0, scrollY));
     }
 
     private void replaceOne() {

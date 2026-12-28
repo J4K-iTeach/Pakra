@@ -646,3 +646,6 @@ for needle in ("cachedLines", "P_KEYWORDS", "scheduleStatus",
     check(needle in editor_v66, f"V0.6.6 editor perf: {needle}")
 check('split("\\n", -1)' not in editor_v66,
       "V0.6.6 editor no whole-file split")
+# Build #23: lambda captured mutated local `line` (not effectively final).
+check("final int scrollY" in editor_v66,
+      "V0.6.6 scroll lambda captures final scrollY")
