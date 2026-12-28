@@ -228,19 +228,18 @@ public final class Ui {
     public void fadeSlideIn(View view, long delayMs) {
         if (!animations) return;
         view.setAlpha(0f);
-        view.setTranslationY(dp(18));
+        view.setTranslationY(dp(10));
         view.animate().alpha(1f).translationY(0)
-                .setStartDelay(delayMs).setDuration(320)
+                .setStartDelay(delayMs).setDuration(240)
                 .setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
 
     public void listItemIn(View view, int position) {
         if (!animations) return;
         view.setAlpha(0f);
-        view.setTranslationY(dp(14));
+        view.setTranslationY(dp(8));
         view.animate().alpha(1f).translationY(0)
-                .setStartDelay(Math.min(position, 8) * 18L)
-                .setDuration(220)
+                .setDuration(180)
                 .setInterpolator(new DecelerateInterpolator(1.5f)).start();
     }
 
@@ -248,7 +247,7 @@ public final class Ui {
         if (!animations) return;
         view.setScaleX(0.86f);
         view.setScaleY(0.86f);
-        view.animate().scaleX(1f).scaleY(1f).setDuration(280)
+        view.animate().scaleX(1f).scaleY(1f).setDuration(220)
                 .setInterpolator(new OvershootInterpolator(2.4f)).start();
     }
 
@@ -257,7 +256,7 @@ public final class Ui {
         if (!animations) return;
         view.setTranslationY(dp(64));
         view.setAlpha(0f);
-        view.animate().translationY(0).alpha(1f).setDuration(300)
+        view.animate().translationY(0).alpha(1f).setDuration(240)
                 .setInterpolator(new DecelerateInterpolator(1.7f)).start();
     }
 
@@ -566,7 +565,7 @@ public final class Ui {
         scrim.setAlpha(0f);
         scrim.animate().alpha(1f).setDuration(260).start();
         panel.setTranslationX(-panelWidthPx);
-        panel.animate().translationX(0).setDuration(340)
+        panel.animate().translationX(0).setDuration(280)
                 .setInterpolator(new DecelerateInterpolator(1.7f)).start();
     }
 
@@ -597,7 +596,7 @@ public final class Ui {
         in.setAlpha(0f);
         in.setScaleX(0.98f);
         in.setScaleY(0.98f);
-        in.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300)
+        in.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220)
                 .setInterpolator(new DecelerateInterpolator(1.6f)).start();
         out.animate().alpha(0f).setDuration(200)
                 .withEndAction(() -> {
@@ -619,7 +618,7 @@ public final class Ui {
         if (!animations) return;
         root.setAlpha(0f);
         root.setTranslationY(dp(24));
-        root.animate().alpha(1f).translationY(0).setDuration(360)
+        root.animate().alpha(1f).translationY(0).setDuration(280)
                 .setInterpolator(new DecelerateInterpolator(1.7f)).start();
     }
 }

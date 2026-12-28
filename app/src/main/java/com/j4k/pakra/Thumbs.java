@@ -39,6 +39,8 @@ public final class Thumbs {
                 }
             };
 
+    private static final Set<String> FAILED =
+            ConcurrentHashMap.newKeySet();
     private static final Set<String> IN_FLIGHT =
             ConcurrentHashMap.newKeySet();
 
@@ -95,6 +97,7 @@ public final class Thumbs {
             target.setScaleType(ImageView.ScaleType.CENTER_CROP);
             return true;
         }
+        if (FAILED.contains(key)) return false;
         if (!IN_FLIGHT.add(key)) return true;
         final Context appContext = context.getApplicationContext();
         POOL.execute(() -> {
@@ -112,15 +115,19 @@ public final class Thumbs {
             } catch (Exception ignored) {
             }
             IN_FLIGHT.remove(key);
-            if (bitmap == null) return;
+            if (bitmap == null) {
+                FAILED.add(key);
+                return;
+            }
             Bitmap scaled = scaleTo(bitmap, sizePx);
             CACHE.put(key, scaled);
             UI.post(() -> {
                 if (key.equals(target.getTag())) {
+                    // Normal speed only: show it the moment it
+                    // is ready, no fade delay.
                     target.setImageBitmap(scaled);
                     target.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    target.setAlpha(0f);
-                    target.animate().alpha(1f).setDuration(260).start();
+                    target.setAlpha(1f);
                 }
             });
         });

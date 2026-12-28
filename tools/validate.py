@@ -64,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 10", 'versionName = "0.6.2"',
+               "versionCode = 11", 'versionName = "0.6.3"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -399,7 +399,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.6.2" in readme, "README version matches build")
+check("0.6.3" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
@@ -442,7 +442,7 @@ for fname, needles in (
             check(needle in body, f"{fname} contains {needle}")
 
 main_java_v4 = read(os.path.join(java_dir, "MainActivity.java"))
-for needle in ("Mod Studio", "iconForFile", "V0.6.2"):
+for needle in ("Mod Studio", "iconForFile", "V0.6.3"):
     check(needle in main_java_v4, f"V0.5 drawer/icon: {needle}")
 # V0.5 minimal drawer: no folders/search/pins, essentials only.
 for gone in ("drawerFolder_", "drawerPinned", "Search drawer",
@@ -604,3 +604,14 @@ for icon in ("ic_lang_json", "ic_lang_markdown"):
     check("#8A8A8A" not in read(
         f"app/src/main/res/drawable/{icon}.xml"),
         f"V0.6.2 {icon} visible color")
+
+# V0.6.3 instant icons/images, normal speed only.
+main_java_v63 = read("app/src/main/java/com/j4k/pakra/MainActivity.java")
+for needle in ("baseIconView", "cachedDrawable", "No blank delay"):
+    check(needle in main_java_v63, f"V0.6.3 instant icon: {needle}")
+thumbs_v63 = read("app/src/main/java/com/j4k/pakra/Thumbs.java")
+check("FAILED" in thumbs_v63, "V0.6.3 thumbnail failure cache")
+check("setDuration(260)" not in thumbs_v63, "V0.6.3 no thumbnail fade")
+ui_v63 = read("app/src/main/java/com/j4k/pakra/Ui.java")
+check("Math.min(position, 8)" not in ui_v63,
+      "V0.6.3 no list stagger delay")

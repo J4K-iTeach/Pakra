@@ -2,16 +2,16 @@
   <img src="https://raw.githubusercontent.com/J4K-iTeach/Pakra/main/docs/pakra-logo.png" width="160" alt="Pakra logo">
 </p>
 
-<h1 align="center">📦 Pakra V0.6.2</h1>
+<h1 align="center">📦 Pakra V0.6.3</h1>
 
 <p align="center"><b>The advanced Android file manager and archiver — fast, powerful, and built for real work.</b></p>
 
 Pakra combines a clean, professional file manager with archive tools, APK and Mod Studio, binary analysis, editors, and network storage in one lightweight app. Every file format gets its own icon, every tool lives right on the file, and nothing gets in your way.
 
-## ✨ What's New in V0.6.2
+## ✨ What's New in V0.6.3
 
-- **Performance fix** — folders open faster: instant listing, item counts load after, recycled rows for smooth scrolling, no thumbnail or tool work blocking navigation
-- **Every icon, always** — .md, .json and every other format keep their real icon even when extensions are hidden, with colors visible in dark and light
+- **Icons and images, no delay** — the format icon shows instantly and the real image, video, or APK thumbnail replaces it the moment it is ready; no blank space, no fade wait
+- **Normal speed only** — opening and showing animations run at one calm normal speed, no stagger delay, so everything reflects right away
 
 ## 🚀 Highlights
 

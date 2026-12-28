@@ -119,6 +119,9 @@ public class MainActivity extends Activity {
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     // Folder listing gets its own lane so thumbnails and tools
     // can never delay opening a folder.
+    private final java.util.Map<Integer,
+            android.graphics.drawable.Drawable.ConstantState>
+            drawableCache = new java.util.HashMap<>();
     private final ExecutorService folderIo =
             Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -1113,30 +1116,60 @@ public class MainActivity extends Activity {
         return item.cachedSubtitle;
     }
 
-    /** Flat icon: real thumbnail, real language logo, or Material icon. */
+    private android.graphics.drawable.Drawable cachedDrawable(int res) {
+        android.graphics.drawable.Drawable.ConstantState state =
+                drawableCache.get(res);
+        if (state == null) {
+            android.graphics.drawable.Drawable fresh =
+                    getDrawable(res);
+            if (fresh == null) return null;
+            state = fresh.getConstantState();
+            if (state != null) drawableCache.put(res, state);
+            return fresh;
+        }
+        return state.newDrawable(getResources());
+    }
+
+    /**
+     * Flat icon: format icon shows instantly, real thumbnail
+     * (image/video/APK) replaces it the moment it is ready.
+     * No blank delay, no fade.
+     */
     private View iconView(Item item, int sizeDp) {
+        View base = baseIconView(item, sizeDp);
+        if (!thumbnails || item.file == null || item.dir) return base;
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        GradientDrawable clip = new GradientDrawable();
+        clip.setColor(Color.TRANSPARENT);
+        clip.setCornerRadius(ui.dp(10));
+        thumb.setBackground(clip);
+        thumb.setClipToOutline(true);
+        if (!Thumbs.load(this, item.file, ui.dp(sizeDp), thumb,
+                item.modified)) {
+            return base;
+        }
+        FrameLayout stack = new FrameLayout(this);
+        stack.addView(base, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        stack.addView(thumb, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        return stack;
+    }
+
+    /** Flat icon: real language logo, badge, or Material icon. */
+    private View baseIconView(Item item, int sizeDp) {
         // Full name with extension: hiding extensions in the list
         // must never hide the file-type icon (.md, .json, ...).
         String displayName = item.name;
-        if (thumbnails && item.file != null && !item.dir) {
-            ImageView thumb = new ImageView(this);
-            thumb.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            GradientDrawable clip = new GradientDrawable();
-            clip.setColor(Color.TRANSPARENT);
-            clip.setCornerRadius(ui.dp(10));
-            thumb.setBackground(clip);
-            thumb.setClipToOutline(true);
-            if (Thumbs.load(this, item.file, ui.dp(sizeDp), thumb,
-                    item.modified)) {
-                return thumb;
-            }
-        }
         LanguageIcons.Badge badge = item.dir
                 || "APK".equals(category(displayName)) ? null
                 : LanguageIcons.iconForFile(displayName);
         if (badge != null && badge.drawable != 0) {
             ImageView icon = new ImageView(this);
-            icon.setImageResource(badge.drawable);
+            icon.setImageDrawable(cachedDrawable(badge.drawable));
             icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             int pad = ui.dp(4);
             icon.setPadding(pad, pad, pad, pad);
@@ -1196,7 +1229,7 @@ public class MainActivity extends Activity {
             }
         }
         ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
+        icon.setImageDrawable(cachedDrawable(iconRes));
         icon.setColorFilter(tint);
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         int pad = ui.dp(3);
@@ -1644,7 +1677,7 @@ public class MainActivity extends Activity {
         items.add(new DrawerItem(R.drawable.ic_settings, "Settings", "",
                 this::showSettingsScreen));
         items.add(new DrawerItem(R.drawable.ic_info, "About",
-                "Pakra V0.6.2", this::showAboutScreen));
+                "Pakra V0.6.3", this::showAboutScreen));
         items.add(new DrawerItem(R.drawable.ic_refresh, "Check updates",
                 "", this::showUpdaterScreen));
         items.add(new DrawerItem(R.drawable.ic_close, "Exit", "",
@@ -1674,7 +1707,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.2",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.3",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1900,7 +1933,7 @@ public class MainActivity extends Activity {
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.2",
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.3",
                 this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
@@ -2034,7 +2067,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAboutScreen() {
-        LinearLayout content = overlayScreen("About Pakra", "V0.6.2");
+        LinearLayout content = overlayScreen("About Pakra", "V0.6.3");
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
@@ -4123,7 +4156,7 @@ public class MainActivity extends Activity {
 
     private void stagger(LinearLayout content) {
         for (int i = 0; i < content.getChildCount(); i++) {
-            ui.fadeSlideIn(content.getChildAt(i), Math.min(i, 14) * 30L);
+            ui.fadeSlideIn(content.getChildAt(i), Math.min(i, 8) * 15L);
         }
     }
 
@@ -6279,7 +6312,7 @@ public class MainActivity extends Activity {
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.2");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.3");
         String theme = prefs.getString("theme", "system");
 
         content.addView(ui.sectionHeader("GENERAL"));
@@ -6699,7 +6732,7 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.6.2 - powered by J4K iTeach", null, ui.accent,
+                "V0.6.3 - powered by J4K iTeach", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();
@@ -7789,7 +7822,7 @@ public class MainActivity extends Activity {
 
     private void showUpdaterScreen() {
         LinearLayout content = overlayScreen("Updates",
-                "Pakra V0.6.2 installed");
+                "Pakra V0.6.3 installed");
         TextView note = overlayNote(content,
                 "Checking GitHub for the latest release...");
         ui.pulse(note);
@@ -7798,7 +7831,7 @@ public class MainActivity extends Activity {
                 Updater.UpdateInfo info = Updater.checkLatest();
                 uiHandler.post(() -> {
                     content.removeView(note);
-                    boolean newer = info.isNewerThan("0.6.2");
+                    boolean newer = info.isNewerThan("0.6.3");
                     overlayNote(content, (newer
                             ? "Update available: " : "Latest release: ")
                             + info.name
