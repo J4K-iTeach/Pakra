@@ -117,6 +117,10 @@ public class MainActivity extends Activity {
     private static final int SORT_TYPE = 3;
 
     private final ExecutorService io = Executors.newFixedThreadPool(4);
+    // Folder listing gets its own lane so thumbnails and tools
+    // can never delay opening a folder.
+    private final ExecutorService folderIo =
+            Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
     private Ui ui;
@@ -186,6 +190,7 @@ public class MainActivity extends Activity {
         final long modified;
         int childCount = -1;
         String extra;
+        String cachedSubtitle;
 
         Item(File file) {
             this.file = file;
@@ -915,62 +920,46 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        private final class Holder {
+            int mode;
+            LinearLayout row;
+            FrameLayout iconHolder;
+            ImageView check;
+            TextView name;
+            TextView sub;
+        }
+
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             Item item = pane.items.get(position);
             boolean grid = viewMode == VIEW_GRID;
             boolean compact = viewMode == VIEW_COMPACT;
-            LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setTag(item);
-            row.animate().cancel();
-            row.setAlpha(1f);
-            row.setTranslationX(0f);
-            row.setTranslationY(0f);
-            row.setScaleX(1f);
-            row.setScaleY(1f);
-            row.setOrientation(grid
-                    ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-            row.setGravity(grid ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
-            int padV = grid ? ui.dp(6) : ui.dp(compact ? 2 : 4);
-            row.setPadding(ui.dp(14), padV, ui.dp(14), padV);
-            boolean isSelected = item.file != null
-                    && selected.contains(item.file.getAbsolutePath());
-            row.setBackground(isSelected
-                    ? ui.rippleOn(ui.selectedBg) : ui.ripple());
+            Holder holder = convertView != null
+                    && convertView.getTag() instanceof Holder
+                    ? (Holder) convertView.getTag() : null;
+            if (holder == null || holder.mode != viewMode) {
+                holder = new Holder();
+                holder.mode = viewMode;
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(grid
+                        ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+                row.setGravity(grid ? Gravity.CENTER
+                        : Gravity.CENTER_VERTICAL);
+                int padV = grid ? ui.dp(6) : ui.dp(compact ? 2 : 4);
+                row.setPadding(ui.dp(14), padV, ui.dp(14), padV);
+                holder.row = row;
 
-            int iconSize = grid ? 64 : (compact ? 38 : 48);
-            FrameLayout iconHolder = new FrameLayout(MainActivity.this);
-            // Generous touch target around the icon: holding ONLY
-            // the icon starts a drag. Holding row text/empty row
-            // still opens the tools sheet, never a drag.
-            int holderSize = iconSize + 14;
-            iconHolder.setLayoutParams(new LinearLayout.LayoutParams(
-                    ui.dp(holderSize), ui.dp(holderSize)));
-            FrameLayout.LayoutParams iconParams =
-                    new FrameLayout.LayoutParams(ui.dp(iconSize),
-                            ui.dp(iconSize));
-            iconParams.gravity = Gravity.CENTER;
-            iconHolder.addView(iconView(item, iconSize), iconParams);
-            if (item.file != null) {
-                final Item dragItem = item;
-                iconHolder.setOnClickListener(v -> {
-                    activePane = pane == paneB ? 1 : 0;
-                    updatePaneLabels();
-                    onItemClick(dragItem);
-                });
-                iconHolder.setOnLongClickListener(v -> {
-                    activePane = pane == paneB ? 1 : 0;
-                    updatePaneLabels();
-                    if (haptics) ui.haptic(v);
-                    List<File> dragFiles = selected.contains(
-                            dragItem.file.getAbsolutePath())
-                            ? selectedFiles()
-                            : Collections.singletonList(dragItem.file);
-                    startDrag(v, dragFiles);
-                    return true;
-                });
-            }
-            if (isSelected) {
+                int iconSize = grid ? 64 : (compact ? 38 : 48);
+                FrameLayout iconHolder = new FrameLayout(MainActivity.this);
+                // Generous touch target around the icon: holding ONLY
+                // the icon starts a drag. Holding row text/empty row
+                // still opens the tools sheet, never a drag.
+                int holderSize = iconSize + 14;
+                iconHolder.setLayoutParams(new LinearLayout.LayoutParams(
+                        ui.dp(holderSize), ui.dp(holderSize)));
+                holder.iconHolder = iconHolder;
+                row.addView(iconHolder);
+
                 ImageView check = new ImageView(MainActivity.this);
                 check.setImageResource(R.drawable.ic_check);
                 check.setColorFilter(Color.WHITE);
@@ -982,57 +971,108 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams checkParams =
                         new FrameLayout.LayoutParams(ui.dp(20), ui.dp(20));
                 checkParams.gravity = Gravity.BOTTOM | Gravity.END;
+                check.setVisibility(View.GONE);
+                holder.check = check;
                 iconHolder.addView(check, checkParams);
-            }
-            row.addView(iconHolder);
 
-            LinearLayout texts = new LinearLayout(MainActivity.this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            if (grid) {
-                texts.setGravity(Gravity.CENTER_HORIZONTAL);
-                texts.setPadding(0, ui.dp(6), 0, 0);
+                LinearLayout texts = new LinearLayout(MainActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                if (grid) {
+                    texts.setGravity(Gravity.CENTER_HORIZONTAL);
+                    texts.setPadding(0, ui.dp(6), 0, 0);
+                } else {
+                    texts.setPadding(ui.dp(14), 0, 0, 0);
+                    texts.setLayoutParams(new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                }
+                TextView name = ui.text("", grid ? 11 : 15, ui.text, false);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                if (grid) name.setGravity(Gravity.CENTER);
+                holder.name = name;
+                texts.addView(name);
+                if (!grid && !compact) {
+                    TextView sub = ui.text("", 12, ui.muted, false);
+                    sub.setSingleLine(true);
+                    sub.setEllipsize(
+                            android.text.TextUtils.TruncateAt.MIDDLE);
+                    sub.setPadding(0, ui.dp(2), 0, 0);
+                    holder.sub = sub;
+                    texts.addView(sub);
+                } else if (grid) {
+                    TextView sub = ui.text("", 10, ui.muted, false);
+                    sub.setGravity(Gravity.CENTER);
+                    holder.sub = sub;
+                    texts.addView(sub);
+                }
+                row.addView(texts);
+                row.setTag(holder);
+            }
+
+            LinearLayout row = holder.row;
+            row.animate().cancel();
+            row.setAlpha(1f);
+            row.setTranslationX(0f);
+            row.setTranslationY(0f);
+            row.setScaleX(1f);
+            row.setScaleY(1f);
+            boolean isSelected = item.file != null
+                    && selected.contains(item.file.getAbsolutePath());
+            row.setBackground(isSelected
+                    ? ui.rippleOn(ui.selectedBg) : ui.ripple());
+
+            int iconSize = grid ? 64 : (compact ? 38 : 48);
+            // Swap only the icon view; the row shell is recycled.
+            if (holder.iconHolder.getChildCount() > 1) {
+                holder.iconHolder.removeViewAt(0);
+            }
+            FrameLayout.LayoutParams iconParams =
+                    new FrameLayout.LayoutParams(ui.dp(iconSize),
+                            ui.dp(iconSize));
+            iconParams.gravity = Gravity.CENTER;
+            holder.iconHolder.addView(iconView(item, iconSize), 0,
+                    iconParams);
+            holder.check.setVisibility(
+                    isSelected ? View.VISIBLE : View.GONE);
+            if (item.file != null) {
+                final Item dragItem = item;
+                holder.iconHolder.setOnClickListener(v -> {
+                    activePane = pane == paneB ? 1 : 0;
+                    updatePaneLabels();
+                    onItemClick(dragItem);
+                });
+                holder.iconHolder.setOnLongClickListener(v -> {
+                    activePane = pane == paneB ? 1 : 0;
+                    updatePaneLabels();
+                    if (haptics) ui.haptic(v);
+                    List<File> dragFiles = selected.contains(
+                            dragItem.file.getAbsolutePath())
+                            ? selectedFiles()
+                            : Collections.singletonList(dragItem.file);
+                    startDrag(v, dragFiles);
+                    return true;
+                });
             } else {
-                texts.setPadding(ui.dp(14), 0, 0, 0);
-                texts.setLayoutParams(new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                holder.iconHolder.setOnClickListener(null);
+                holder.iconHolder.setOnLongClickListener(null);
             }
-            TextView name = ui.text(shortName(item.name),
-                    grid ? 11 : 15, ui.text, false);
-            name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            if (grid) name.setGravity(Gravity.CENTER);
-            texts.addView(name);
-            if (!grid && !compact) {
-                TextView sub = ui.text(subtitle(item), 12, ui.muted, false);
-                sub.setSingleLine(true);
-                sub.setEllipsize(
-                        android.text.TextUtils.TruncateAt.MIDDLE);
-                sub.setPadding(0, ui.dp(2), 0, 0);
-                texts.addView(sub);
-            } else if (grid && !item.dir) {
-                TextView sub = ui.text(FileOps.formatSize(item.size),
-                        10, ui.muted, false);
-                sub.setGravity(Gravity.CENTER);
-                texts.addView(sub);
+
+            holder.name.setText(shortName(item.name));
+            if (holder.sub != null) {
+                holder.sub.setText(grid
+                        ? (item.dir ? "" : FileOps.formatSize(item.size))
+                        : subtitle(item));
             }
-            row.addView(texts);
 
             if (item.file != null) {
-                final LinearLayout boundRow = row;
-                row.setOnDragListener(dropListener(() -> {
-                    Object bound = boundRow.getTag();
-                    if (bound instanceof Item) {
-                        Item boundItem = (Item) bound;
-                        if (boundItem.file != null) {
-                            return boundItem.dir
-                                    ? boundItem.file : pane.dir;
-                        }
-                    }
-                    return pane.dir;
-                }, row));
+                final Item boundItem = item;
+                row.setOnDragListener(dropListener(() ->
+                        boundItem.dir ? boundItem.file : pane.dir, row));
+            } else {
+                row.setOnDragListener(null);
             }
-            if (animateNextLoad && position < 12
-                    && System.currentTimeMillis() - pane.loadTime < 700
+            if (animateNextLoad && position < 8
+                    && System.currentTimeMillis() - pane.loadTime < 400
                     && !pane.animatedPositions.contains(position)) {
                 pane.animatedPositions.add(position);
                 ui.listItemIn(row, position);
@@ -1053,6 +1093,7 @@ public class MainActivity extends Activity {
 
     private String subtitle(Item item) {
         if (item.extra != null) return item.extra;
+        if (item.cachedSubtitle != null) return item.cachedSubtitle;
         if (item.entry != null) {
             return item.dir ? "Folder in archive"
                     : FileOps.formatSize(item.size) + "  -  compressed "
@@ -1061,17 +1102,22 @@ public class MainActivity extends Activity {
         if (item.dir) {
             String count = item.childCount >= 0
                     ? item.childCount + " items  -  " : "";
-            return count + FileOps.formatDate(item.modified);
+            item.cachedSubtitle = count
+                    + FileOps.formatDate(item.modified);
+            return item.cachedSubtitle;
         }
         LanguageIcons.Badge badge = LanguageIcons.forFile(item.name);
         String type = badge != null ? badge.language : category(item.name);
-        return FileOps.formatSize(item.size) + "  -  " + type
+        item.cachedSubtitle = FileOps.formatSize(item.size) + "  -  " + type
                 + "  -  " + FileOps.formatDate(item.modified);
+        return item.cachedSubtitle;
     }
 
     /** Flat icon: real thumbnail, real language logo, or Material icon. */
     private View iconView(Item item, int sizeDp) {
-        String displayName = shortName(item.name);
+        // Full name with extension: hiding extensions in the list
+        // must never hide the file-type icon (.md, .json, ...).
+        String displayName = item.name;
         if (thumbnails && item.file != null && !item.dir) {
             ImageView thumb = new ImageView(this);
             thumb.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -1080,7 +1126,8 @@ public class MainActivity extends Activity {
             clip.setCornerRadius(ui.dp(10));
             thumb.setBackground(clip);
             thumb.setClipToOutline(true);
-            if (Thumbs.load(this, item.file, ui.dp(sizeDp), thumb)) {
+            if (Thumbs.load(this, item.file, ui.dp(sizeDp), thumb,
+                    item.modified)) {
                 return thumb;
             }
         }
@@ -1295,22 +1342,15 @@ public class MainActivity extends Activity {
     private void loadPane(final Pane pane) {
         final File dir = pane.dir;
         final int generation = ++pane.loadGeneration;
-        io.execute(() -> {
+        folderIo.execute(() -> {
+            // A newer tap already superseded this load: skip the IO.
+            if (generation != pane.loadGeneration) return;
             List<Item> result = new ArrayList<>();
             File[] files = dir.listFiles();
             if (files != null) {
                 for (File f : files) {
                     if (!showHidden && f.getName().startsWith(".")) continue;
-                    Item item = new Item(f);
-                    if (item.dir) {
-                        item.childCount = FileOps.folderChildCount(f);
-                        if (folderSizes) {
-                            item.extra = item.childCount + " items  -  "
-                                    + FileOps.formatSize(
-                                            FileOps.sizeRecursive(f));
-                        }
-                    }
-                    result.add(item);
+                    result.add(new Item(f));
                 }
             }
             Collections.sort(result, itemComparator());
@@ -1322,6 +1362,31 @@ public class MainActivity extends Activity {
                     setItems(pane, result);
                 }
             });
+            // Phase 2: folder item counts (one extra listing per
+            // subfolder) must never delay the folder opening.
+            boolean counted = false;
+            for (Item item : result) {
+                if (generation != pane.loadGeneration) return;
+                if (item.dir && item.file != null) {
+                    item.childCount = FileOps.folderChildCount(item.file);
+                    if (folderSizes) {
+                        item.extra = item.childCount + " items  -  "
+                                + FileOps.formatSize(
+                                        FileOps.sizeRecursive(item.file));
+                    }
+                    item.cachedSubtitle = null;
+                    counted = true;
+                }
+            }
+            if (counted) {
+                uiHandler.post(() -> {
+                    if (generation == pane.loadGeneration
+                            && dir.equals(pane.dir)
+                            && pane.adapter != null) {
+                        pane.adapter.notifyDataSetChanged();
+                    }
+                });
+            }
         });
     }
 
@@ -1579,7 +1644,7 @@ public class MainActivity extends Activity {
         items.add(new DrawerItem(R.drawable.ic_settings, "Settings", "",
                 this::showSettingsScreen));
         items.add(new DrawerItem(R.drawable.ic_info, "About",
-                "Pakra V0.6.1", this::showAboutScreen));
+                "Pakra V0.6.2", this::showAboutScreen));
         items.add(new DrawerItem(R.drawable.ic_refresh, "Check updates",
                 "", this::showUpdaterScreen));
         items.add(new DrawerItem(R.drawable.ic_close, "Exit", "",
@@ -1609,7 +1674,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.1",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.2",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1835,7 +1900,7 @@ public class MainActivity extends Activity {
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.1",
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.2",
                 this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
@@ -1969,7 +2034,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAboutScreen() {
-        LinearLayout content = overlayScreen("About Pakra", "V0.6.1");
+        LinearLayout content = overlayScreen("About Pakra", "V0.6.2");
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
@@ -6214,7 +6279,7 @@ public class MainActivity extends Activity {
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.1");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.2");
         String theme = prefs.getString("theme", "system");
 
         content.addView(ui.sectionHeader("GENERAL"));
@@ -6634,7 +6699,7 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.6.1 - powered by J4K iTeach", null, ui.accent,
+                "V0.6.2 - powered by J4K iTeach", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();
@@ -7724,7 +7789,7 @@ public class MainActivity extends Activity {
 
     private void showUpdaterScreen() {
         LinearLayout content = overlayScreen("Updates",
-                "Pakra V0.6.1 installed");
+                "Pakra V0.6.2 installed");
         TextView note = overlayNote(content,
                 "Checking GitHub for the latest release...");
         ui.pulse(note);
@@ -7733,7 +7798,7 @@ public class MainActivity extends Activity {
                 Updater.UpdateInfo info = Updater.checkLatest();
                 uiHandler.post(() -> {
                     content.removeView(note);
-                    boolean newer = info.isNewerThan("0.6.1");
+                    boolean newer = info.isNewerThan("0.6.2");
                     overlayNote(content, (newer
                             ? "Update available: " : "Latest release: ")
                             + info.name

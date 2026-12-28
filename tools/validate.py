@@ -64,7 +64,7 @@ check("com.j4k.pakra.files" in manifest, "provider authority matches code")
 gradle = read(os.path.join(ROOT, "app/build.gradle.kts"))
 for needle in ('applicationId = "com.j4k.pakra"',
                'namespace = "com.j4k.pakra"',
-               "versionCode = 9", 'versionName = "0.6.1"',
+               "versionCode = 10", 'versionName = "0.6.2"',
                "minSdk = 26", "targetSdk = 35", "compileSdk = 37",
                "PAKRA_KEYSTORE_BASE64", "Permanent signing required"):
     check(needle in gradle, f"app/build.gradle.kts contains {needle}")
@@ -399,7 +399,7 @@ for doc in ("README.md", "LICENSE", "SECURITY.md", "PRIVACY.md",
     check(os.path.isfile(os.path.join(ROOT, doc)), f"{doc} present")
 
 readme = read(os.path.join(ROOT, "README.md"))
-check("0.6.1" in readme, "README version matches build")
+check("0.6.2" in readme, "README version matches build")
 for banned in ("BETA", "debug-signed", "TODO", "FIXME"):
     check(banned not in readme, f"README has no {banned}")
 
@@ -442,7 +442,7 @@ for fname, needles in (
             check(needle in body, f"{fname} contains {needle}")
 
 main_java_v4 = read(os.path.join(java_dir, "MainActivity.java"))
-for needle in ("Mod Studio", "iconForFile", "V0.6.1"):
+for needle in ("Mod Studio", "iconForFile", "V0.6.2"):
     check(needle in main_java_v4, f"V0.5 drawer/icon: {needle}")
 # V0.5 minimal drawer: no folders/search/pins, essentials only.
 for gone in ("drawerFolder_", "drawerPinned", "Search drawer",
@@ -555,7 +555,7 @@ check("J4K iTeach, Inc." not in main_java_v4
 for needle in ("iconHolder.setOnLongClickListener",
                "holding ONLY", "restoreAllDragHighlights",
                "loadGeneration", "lastFolderOpenPath",
-               "boundRow.getTag()", "hasStableIds",
+               "final Item boundItem = item;", "hasStableIds",
                "pane.loadTime"):
     check(needle in main_java_v4, f"V0.6.1 icon drag/glitch: {needle}")
 check("Hold selected to drag" not in main_java_v4,
@@ -584,3 +584,23 @@ for needle in ("baseFit", "zoomAround", "clampTranslate",
     check(needle in viewer, f"V0.6.1 zoom: {needle}")
 check("Math.max(0.5f, Math.min(8f" not in viewer,
       "V0.6.1 zoom: no absolute scale clamp")
+
+
+# V0.6.2 icons + performance.
+main_java_v62 = read("app/src/main/java/com/j4k/pakra/MainActivity.java")
+for needle in ("String displayName = item.name;",
+               "folderIo", "instanceof Holder",
+               "Phase 2: folder item counts",
+               "item.cachedSubtitle"):
+    check(needle in main_java_v62, f"V0.6.2 perf/icon: {needle}")
+check("String displayName = shortName(item.name);" not in main_java_v62,
+      "V0.6.2 icon never uses extension-stripped name")
+check("ICON_CACHE" in read(
+    "app/src/main/java/com/j4k/pakra/LanguageIcons.java"),
+    "V0.6.2 icon cache")
+check("IN_FLIGHT" in read("app/src/main/java/com/j4k/pakra/Thumbs.java"),
+    "V0.6.2 thumbnail dedupe")
+for icon in ("ic_lang_json", "ic_lang_markdown"):
+    check("#8A8A8A" not in read(
+        f"app/src/main/res/drawable/{icon}.xml"),
+        f"V0.6.2 {icon} visible color")

@@ -16,6 +16,8 @@ import android.util.LruCache;
 import android.widget.ImageView;
 
 import java.io.File;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,6 +38,9 @@ public final class Thumbs {
                     return value.getByteCount();
                 }
             };
+
+    private static final Set<String> IN_FLIGHT =
+            ConcurrentHashMap.newKeySet();
 
     private Thumbs() {
     }
@@ -71,10 +76,15 @@ public final class Thumbs {
     /** Loads a thumbnail into the ImageView; returns false if not thumbable. */
     public static boolean load(Context context, File file, int sizePx,
                                ImageView target) {
+        return load(context, file, sizePx, target, file.lastModified());
+    }
+
+    public static boolean load(Context context, File file, int sizePx,
+                               ImageView target, long modified) {
         String name = file.getName();
         if (!isImage(name) && !isVideo(name) && !isApk(name)) return false;
         String key = file.getAbsolutePath() + "@" + sizePx + ":"
-                + file.lastModified();
+                + modified;
         target.setTag(key);
         target.animate().cancel();
         target.setAlpha(1f);
@@ -85,6 +95,7 @@ public final class Thumbs {
             target.setScaleType(ImageView.ScaleType.CENTER_CROP);
             return true;
         }
+        if (!IN_FLIGHT.add(key)) return true;
         final Context appContext = context.getApplicationContext();
         POOL.execute(() -> {
             Bitmap bitmap = null;
@@ -100,6 +111,7 @@ public final class Thumbs {
                 }
             } catch (Exception ignored) {
             }
+            IN_FLIGHT.remove(key);
             if (bitmap == null) return;
             Bitmap scaled = scaleTo(bitmap, sizePx);
             CACHE.put(key, scaled);

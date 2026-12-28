@@ -97,9 +97,13 @@ public final class Ui {
         }
     }
 
+    private float density = -1f;
+
     public int dp(int v) {
-        return Math.round(v * context.getResources()
-                .getDisplayMetrics().density);
+        if (density < 0f) {
+            density = context.getResources().getDisplayMetrics().density;
+        }
+        return Math.round(v * density);
     }
 
     public TextView text(String value, int sp, int color, boolean bold) {
@@ -235,8 +239,8 @@ public final class Ui {
         view.setAlpha(0f);
         view.setTranslationY(dp(14));
         view.animate().alpha(1f).translationY(0)
-                .setStartDelay(Math.min(position, 12) * 28L)
-                .setDuration(300)
+                .setStartDelay(Math.min(position, 8) * 18L)
+                .setDuration(220)
                 .setInterpolator(new DecelerateInterpolator(1.5f)).start();
     }
 

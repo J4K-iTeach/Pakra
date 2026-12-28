@@ -105,7 +105,7 @@ public final class LanguageIcons {
         ext(R.drawable.ic_lang_html5, 0xFFE34F26, "HTML", "html", "htm", "xhtml", "shtml", "hta", "ejs", "hbs", "handlebars", "mustache", "twig", "jinja", "jinja2", "j2");
         ext(R.drawable.ic_lang_css, 0xFF7A4EA6, "CSS", "css");
         ext(R.drawable.ic_lang_sass, 0xFFCC6699, "Sass / SCSS", "scss", "sass", "less", "styl", "stylus");
-        ext(R.drawable.ic_lang_json, 0xFF8A8A8A, "JSON", "json", "jsonc", "json5", "geojson", "webmanifest", "ipynb", "har");
+        ext(R.drawable.ic_lang_json, 0xFFE8A33D, "JSON", "json", "jsonc", "json5", "geojson", "webmanifest", "ipynb", "har");
         ext(R.drawable.ic_lang_xml, 0xFF0864AF, "XML", "xml", "xsd", "xsl", "xslt", "svg", "plist", "storyboard", "xib", "axml", "resx", "wsdl", "rss", "atom", "opml");
         ext(R.drawable.ic_lang_yaml, 0xFFCB171E, "YAML", "yaml", "yml");
         ext(R.drawable.ic_lang_toml, 0xFF9F4728, "TOML", "toml");
@@ -124,14 +124,14 @@ public final class LanguageIcons {
         ext(R.drawable.ic_lang_clojure, 0xFF5881D8, "Clojure", "clj", "cljs", "cljc", "edn");
         ext(R.drawable.ic_lang_apachegroovy, 0xFF4298B8, "Groovy", "groovy", "gvy", "gy", "gsh", "gradle");
         ext(R.drawable.ic_lang_gradle, 0xFF17809E, "Gradle", "gradle.kts");
-        ext(R.drawable.ic_lang_markdown, 0xFF8A8A8A, "Markdown", "md", "markdown", "mdown", "mkd", "mdx", "rst", "adoc", "asciidoc", "org", "tex", "latex", "bib");
+        ext(R.drawable.ic_lang_markdown, 0xFF4A90D9, "Markdown", "md", "markdown", "mdown", "mkd", "mdx", "rst", "adoc", "asciidoc", "org", "tex", "latex", "bib");
         ext(R.drawable.ic_lang_vuedotjs, 0xFF43A378, "Vue", "vue");
         ext(R.drawable.ic_lang_svelte, 0xFFFF3E00, "Svelte", "svelte");
         ext(R.drawable.ic_lang_android, 0xFF2EA563, "Android / Smali / DEX", "smali", "dex", "odex", "oat", "vdex", "art", "arsc");
         ext(R.drawable.ic_lang_docker, 0xFF2496ED, "Docker", "dockerfile", "dockerignore");
         ext(R.drawable.ic_lang_git, 0xFFF03C2E, "Git", "gitignore", "gitattributes", "gitmodules", "patch", "diff");
         ext(R.drawable.ic_lang_npm, 0xFFCB3837, "npm", "npmrc", "npmignore");
-        ext(R.drawable.ic_lang_deno, 0xFF8A8A8A, "Deno", "deno");
+        ext(R.drawable.ic_lang_deno, 0xFF7FB069, "Deno", "deno");
         ext(R.drawable.ic_lang_bun, 0xFFB7791F, "Bun", "bun");
         ext(R.drawable.ic_lang_flutter, 0xFF1664A3, "Flutter", "flutter");
         ext(R.drawable.ic_lang_angular, 0xFFDD0031, "Angular", "component.ts", "module.ts", "service.ts");
@@ -141,7 +141,7 @@ public final class LanguageIcons {
         ext(R.drawable.ic_lang_unity, 0xFF757575, "Unity", "unity", "prefab", "asset", "meta");
         ext(R.drawable.ic_lang_godotengine, 0xFF478CBF, "Godot", "gd", "tscn", "tres", "godot");
         ext(R.drawable.ic_lang_linux, 0xFFB38D1A, "Linux / native", "so", "ko", "elf", "bin", "run", "appimage", "deb", "rpm");
-        ext(R.drawable.ic_lang_apple, 0xFF8A8A8A, "Apple", "m", "mm", "dylib", "ipa", "app", "xcconfig", "entitlements");
+        ext(R.drawable.ic_lang_apple, 0xFFA8B0B8, "Apple", "m", "mm", "dylib", "ipa", "app", "xcconfig", "entitlements");
         ext(R.drawable.ic_lang_androidstudio, 0xFF2EA563, "Android Studio", "iml", "ipr", "iws");
 
         // Badge fallback languages (correct name + brand-ish color).
@@ -444,11 +444,11 @@ public final class LanguageIcons {
                 "makefile", "gnumakefile", "cmakelists.txt", ".bashrc",
                 ".zshrc", ".profile", ".bash_profile", "justfile",
                 "taskfile.yml", "taskfile.yaml", "procfile", "brewfile.sh");
-        name(R.drawable.ic_lang_json, 0xFF8A8A8A, "Config",
+        name(R.drawable.ic_lang_json, 0xFFE8A33D, "Config",
                 "tsconfig.json", "jsconfig.json", ".eslintrc", ".prettierrc",
                 ".babelrc", "angular.json", "nx.json", "turbo.json",
                 "vercel.json", "firebase.json", ".firebaserc");
-        name(R.drawable.ic_lang_markdown, 0xFF8A8A8A, "Markdown",
+        name(R.drawable.ic_lang_markdown, 0xFF4A90D9, "Markdown",
                 "readme.md", "license.md", "changelog.md", "contributing.md",
                 "code_of_conduct.md", "security.md", "privacy.md");
         name(R.drawable.ic_lang_yaml, 0xFFCB171E, "YAML / CI",
@@ -585,7 +585,21 @@ public final class LanguageIcons {
      * APK/AAB/APKS/XAPK are not registered here on purpose: show the
      * real APK icon for those instead of this fallback badge.
      */
+    private static final java.util.Map<String, Badge> ICON_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     public static Badge iconForFile(String fileName) {
+        if (fileName != null && !fileName.isEmpty()) {
+            Badge cached = ICON_CACHE.get(fileName);
+            if (cached != null) return cached;
+            Badge fresh = iconForFileUncached(fileName);
+            if (ICON_CACHE.size() < 4096) ICON_CACHE.put(fileName, fresh);
+            return fresh;
+        }
+        return iconForFileUncached(fileName);
+    }
+
+    private static Badge iconForFileUncached(String fileName) {
         if (fileName == null || fileName.isEmpty()) {
             return new Badge(0, "FILE", 0xFF455A64, "File");
         }

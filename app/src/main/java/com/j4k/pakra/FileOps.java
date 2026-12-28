@@ -120,10 +120,13 @@ public final class FileOps {
         return String.format(Locale.ROOT, "%.2f %s", value, units[unit]);
     }
 
+    private static final ThreadLocal<SimpleDateFormat> DATE_FORMAT =
+            ThreadLocal.withInitial(() -> new SimpleDateFormat(
+                    "MMM d, yyyy  HH:mm", Locale.ROOT));
+
     public static String formatDate(long millis) {
         if (millis <= 0) return "";
-        return new SimpleDateFormat("MMM d, yyyy  HH:mm", Locale.ROOT)
-                .format(new Date(millis));
+        return DATE_FORMAT.get().format(new Date(millis));
     }
 
     public static String stem(String name) {
