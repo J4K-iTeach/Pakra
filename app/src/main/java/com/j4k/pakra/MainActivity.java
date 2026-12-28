@@ -283,6 +283,9 @@ public class MainActivity extends Activity {
                 ? new File(second) : new File(internal, "Download"));
         buildUi();
         checkPermission(true);
+        if (CrashReport.pending(this)) {
+            uiHandler.postDelayed(this::showCrashReport, 600);
+        }
         loadPane(paneA);
         if (dualPane) loadPane(paneB);
         updateHeader();
@@ -427,6 +430,44 @@ public class MainActivity extends Activity {
         Dialog dialog = ui.centerDialog(this, content);
         addDialogActions(content, dialog, new String[]{"OK"},
                 new Runnable[]{null});
+        dialog.show();
+    }
+
+    private void showCrashReport() {
+        String report = CrashReport.read(this);
+        if (report == null) {
+            toast("No crash report saved");
+            return;
+        }
+        CrashReport.markShown(this);
+        LinearLayout content = dialogContent("Crash report",
+                "Copy this exact error and send it to J4K iTeach.");
+        ScrollView scroll = new ScrollView(this);
+        TextView body = ui.text(report, 11, ui.text, false);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        body.setPadding(0, ui.dp(8), 0, ui.dp(8));
+        scroll.addView(body);
+        content.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(380)));
+        Dialog dialog = ui.centerDialog(this, content);
+        addDialogActions(content, dialog,
+                new String[]{"Clear", "Share", "Copy report"},
+                new Runnable[]{
+                        () -> CrashReport.clear(this),
+                        () -> {
+                            Intent intent = new Intent(Intent.ACTION_SEND);
+                            intent.setType("text/plain");
+                            intent.putExtra(Intent.EXTRA_SUBJECT,
+                                    "Pakra crash report");
+                            intent.putExtra(Intent.EXTRA_TEXT, report);
+                            startActivity(Intent.createChooser(intent,
+                                    "Share crash report"));
+                        },
+                        () -> {
+                            copyToClipboard(report);
+                            toast("Crash report copied");
+                        }});
         dialog.show();
     }
 
@@ -1697,7 +1738,7 @@ public class MainActivity extends Activity {
         items.add(new DrawerItem(R.drawable.ic_settings, "Settings", "",
                 this::showSettingsScreen));
         items.add(new DrawerItem(R.drawable.ic_info, "About",
-                "Pakra V0.6.4", this::showAboutScreen));
+                "Pakra V0.6.5", this::showAboutScreen));
         items.add(new DrawerItem(R.drawable.ic_refresh, "Check updates",
                 "", this::showUpdaterScreen));
         items.add(new DrawerItem(R.drawable.ic_close, "Exit", "",
@@ -1727,7 +1768,7 @@ public class MainActivity extends Activity {
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         brandTexts.setPadding(ui.dp(14), 0, 0, 0);
         brandTexts.addView(ui.text("Pakra", 22, Color.WHITE, true));
-        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.4",
+        brandTexts.addView(ui.text("Files, archives, APK tools  -  V0.6.5",
                 11, 0xFFFFE3D6, false));
         brand.addView(brandTexts);
         content.addView(brand);
@@ -1953,7 +1994,7 @@ public class MainActivity extends Activity {
                 this::loadCurrent);
         ui.sheetRow(sheet, R.drawable.ic_settings, "Settings", null,
                 this::showSettingsScreen);
-        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.4",
+        ui.sheetRow(sheet, R.drawable.ic_info, "About", "Pakra V0.6.5",
                 this::showAboutScreen);
         ui.sheetRowTinted(sheet, R.drawable.ic_close, "Exit", null,
                 ui.danger, this::finish);
@@ -2087,7 +2128,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAboutScreen() {
-        LinearLayout content = overlayScreen("About Pakra", "V0.6.4");
+        LinearLayout content = overlayScreen("About Pakra", "V0.6.5");
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
@@ -4371,6 +4412,11 @@ public class MainActivity extends Activity {
         content.addView(ui.flatRow(R.drawable.ic_root, "Root storage",
                 "Browse / with real su", null, ui.accent,
                 this::showRootScreen));
+        content.addView(ui.flatRow(R.drawable.ic_info, "Crash report",
+                CrashReport.read(this) == null
+                        ? "No crash saved - tap after a crash to copy it"
+                        : "Saved crash found - tap to copy exact error",
+                null, ui.accent, this::showCrashReport));
         content.addView(ui.flatRow(R.drawable.ic_phone, "Device info",
                 "Storage, battery, RAM, Android, CPU", null, ui.accent,
                 this::showDeviceInfoScreen));
@@ -6347,7 +6393,7 @@ public class MainActivity extends Activity {
     // ---- settings ----------------------------------------------------------------------------
 
     private void showSettingsScreen() {
-        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.4");
+        LinearLayout content = overlayScreen("Settings", "Pakra V0.6.5");
         String theme = prefs.getString("theme", "system");
 
         content.addView(ui.sectionHeader("GENERAL"));
@@ -6767,11 +6813,16 @@ public class MainActivity extends Activity {
                 }));
         content.addView(ui.sectionHeader("ABOUT"));
         content.addView(ui.flatRow(R.drawable.ic_info, "About Pakra",
-                "V0.6.4 - powered by J4K iTeach", null, ui.accent,
+                "V0.6.5 - powered by J4K iTeach", null, ui.accent,
                 () -> {
                     pushOverlay(this::showSettingsScreen);
                     showAboutScreen();
                 }));
+        content.addView(ui.flatRow(R.drawable.ic_info, "Crash report",
+                CrashReport.read(this) == null
+                        ? "No crash saved - tap after a crash to copy it"
+                        : "Saved crash found - tap to copy exact error",
+                null, ui.accent, this::showCrashReport));
         content.addView(ui.flatRow(R.drawable.ic_phone, "Device info",
                 Build.MANUFACTURER + " " + Build.MODEL, null, ui.accent,
                 () -> {
@@ -7857,7 +7908,7 @@ public class MainActivity extends Activity {
 
     private void showUpdaterScreen() {
         LinearLayout content = overlayScreen("Updates",
-                "Pakra V0.6.4 installed");
+                "Pakra V0.6.5 installed");
         TextView note = overlayNote(content,
                 "Checking GitHub for the latest release...");
         ui.pulse(note);
@@ -7866,7 +7917,7 @@ public class MainActivity extends Activity {
                 Updater.UpdateInfo info = Updater.checkLatest();
                 uiHandler.post(() -> {
                     content.removeView(note);
-                    boolean newer = info.isNewerThan("0.6.4");
+                    boolean newer = info.isNewerThan("0.6.5");
                     overlayNote(content, (newer
                             ? "Update available: " : "Latest release: ")
                             + info.name
