@@ -123,9 +123,24 @@ jobs:
         run: |
           VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           test -n "$VERSION" || { echo "ERROR: versionName not found"; exit 1; }
-          gh release delete pakra-latest --yes --cleanup-tag || true
-          gh release create pakra-latest \
-            dist/Pakra.apk \
-            --title "Pakra V$VERSION" \
-            --notes-file docs/RELEASE_NOTES.md \
-            --target "$GITHUB_SHA"
+                    # New version = new release entry (draft first, then publish),
+                    # so every version keeps its own release page and caption.
+                    TAG="v$VERSION"
+                    if gh release view "$TAG" >/dev/null 2>&1; then
+                      gh release upload "$TAG" dist/Pakra.apk --clobber
+                      gh release edit "$TAG" --title "Pakra V$VERSION" \
+                        --notes-file docs/RELEASE_NOTES.md --draft=false --latest
+                    else
+                      gh release create "$TAG" dist/Pakra.apk \
+                        --title "Pakra V$VERSION" \
+                        --notes-file docs/RELEASE_NOTES.md \
+                        --target "$GITHUB_SHA" --draft
+                      gh release edit "$TAG" --draft=false --latest
+                    fi
+                    # pakra-latest stays as the stable download/updater pointer.
+                    gh release delete pakra-latest --yes --cleanup-tag || true
+                    gh release create pakra-latest \
+                      dist/Pakra.apk \
+                      --title "Pakra V$VERSION" \
+                      --notes-file docs/RELEASE_NOTES.md \
+                      --target "$GITHUB_SHA" --latest=false
