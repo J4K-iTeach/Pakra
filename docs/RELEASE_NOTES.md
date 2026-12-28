@@ -1,7 +1,43 @@
-# Pakra V0.6.1
+<p align="center">
+  <img src="https://raw.githubusercontent.com/J4K-iTeach/Pakra/main/docs/pakra-logo.png" width="120" alt="Pakra logo">
+</p>
 
-- Drag starts only by holding the file/folder icon; holding row text opens tools. Removed hold-selected drag, Drag menu row and hint.
-- Folder glitch fixes: stale folder loads dropped, double-open guard, entrance animation only first screenful after load, drag highlight always restored, drop target from current bound row, thumbnails cleared before async load.
+<h1 align="center">📦 Pakra V0.6.1</h1>
+
+<p align="center"><b>The advanced Android file manager and archiver — fast, powerful, and built for real work.</b></p>
+
+Pakra combines a clean, professional file manager with archive tools, APK and Mod Studio, binary analysis, editors, and network storage in one lightweight app. Every file format gets its own icon, every tool lives right on the file, and nothing gets in your way.
+
+## ✨ What's New in V0.6.1
+
+- **Hold the icon to drag** — drag starts only from the file or folder icon; holding the row opens its tools
+- **Folder glitch fixes** — no more flicker, stuck highlights, stale folder loads, or double-open
+- **Cleaner hold menu** — wrong drag options removed
+
+## 🚀 Highlights
+
+- **Open With, done right** — Pakra viewers plus your installed apps, Open as, and remembered defaults per file type
+- **Drag and drop** — move or copy to folders, panes, and breadcrumbs; drag out to other apps, drop files in to import
+- **Every format, every icon** — 800+ extensions with language and file-type icons, dark and light
+- **Archives** — ZIP, 7z, TAR and more: browse, extract, create, test
+- **APK Studio and Mod Studio** — inspect, edit, inject, clone, and re-sign your own apps
+- **Editors and viewers** — code, hex, SQLite, JSON/XML, PDF, office, image, audio, and video
+- **Storage everywhere** — internal, SD card, USB, FTP, SFTP, SMB, WebDAV, root, and Shizuku
+- **Clean by design** — minimal drawer, floating tool panels, no clutter
+
+## 📥 Download
+
+Download **Pakra.apk** below and install it directly. Updates install over previous versions — your settings stay.
+
+- **Package:** `com.j4k.pakra`
+- **Requires:** Android 8.0 (API 26) or higher
+- **Source code:** https://github.com/J4K-iTeach/Pakra
+
+---
+
+**Powered by J4K iTeach**
+
+## 📋 Changelog
 
 # Pakra V0.6.0
 
